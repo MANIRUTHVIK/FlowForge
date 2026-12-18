@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "domain-modeling": {
+      "commit": "349eb107553f051004ac8fb48323ba4e0e804193",
+      "computedHash": "0309daaa3e5520b6a1d9c8496bb20284c478748148910730294311ee5690e364",
+      "skillPath": "skills/engineering/domain-modeling/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "react-flow": {
+      "commit": "180267883f58c5ae4253ca29b2389dad1bdece49",
+      "computedHash": "65ff2c840f7f52e9769d1a57c0fa81364ef23497ba8ebbf4d681a6aef1a9354c",
+      "skillPath": "skills/react-flow/SKILL.md",
+      "source": "mattwoodco/skills",
+      "sourceType": "github"
+    },
+    "vercel-react-best-practices": {
+      "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "computedHash": "5b2570ca07db182833ba721f0f2c4482370a91a2d4b494050c3388fb8efe6a05",
+      "skillPath": "skills/react-best-practices/SKILL.md",
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
