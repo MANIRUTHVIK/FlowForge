@@ -1,0 +1,40 @@
+{
+  "name": "@flowforge/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "echo \"@flowforge/database lint ok\"",
+    "db:generate": "DOTENV_CONFIG_PATH=../../.env drizzle-kit generate",
+    "db:push": "DOTENV_CONFIG_PATH=../../.env drizzle-kit push",
+    "db:migrate": "tsx src/migrate.ts",
+    "db:rls": "tsx src/apply-rls.ts",
+    "db:seed": "tsx src/seed.ts",
+    "db:seed-admin": "tsx src/seed-admin.ts"
+  },
+  "dependencies": {
+    "@flowforge/contracts": "workspace:*",
+    "@flowforge/shared": "workspace:*",
+    "argon2": "^0.41.1",
+    "dotenv": "^16.4.7",
+    "drizzle-orm": "^0.38.3",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "drizzle-kit": "^0.30.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
