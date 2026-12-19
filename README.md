@@ -67,9 +67,13 @@ pnpm db:seed
 ```
 
 The seed script creates:
-- **Platform Super Admin:** `superadmin@flowforge.local` / `ChangeMeSuperAdmin123!`
 - **Tenant 1 (`acme-corp`):** `admin@acme.test` & `reviewer@acme.test` (password: `Password123!`), 1 Task Type (all 7 field types), and 2 published workflows.
 - **Tenant 2 (`globex-health`):** `admin@globex.test` & `support@globex.test` (password: `Password123!`), 1 Task Type, and 2 published workflows.
+
+To seed the Platform Super Admin (using `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` from `.env`):
+```bash
+pnpm --filter @flowforge/database db:seed-admin
+```
 
 ### 5. Build & Run All Processes
 ```bash
@@ -105,11 +109,18 @@ packages/workflow-engine test$ vitest run
       Tests  9 passed (9)
 
 apps/api test$ vitest run
- ✓ src/api.test.ts (4 tests) 34ms
+ ✓ src/api.test.ts (4 tests) 38ms
    ✓ API Auth & Guards Integration (Supertest) > rejects unauthenticated requests to /api/v1/auth/me with 401
    ✓ API Auth & Guards Integration (Supertest) > allows valid tenant JWT on /api/v1/auth/me and blocks it on /api/v1/admin/tenants with 403
    ✓ API Auth & Guards Integration (Supertest) > allows Super Admin JWT on /api/v1/admin/tenants
    ✓ API Auth & Guards Integration (Supertest) > verifies HMAC-SHA256 X-Webhook-Signature in constant time
- Test Files  1 passed (1)
-      Tests  4 passed (4)
+ ✓ src/e2e-triggers.test.ts (6 tests) 42ms
+   ✓ Webhook Triggers & Tenant Isolation E2E (Supertest) > rejects missing X-Webhook-Signature with 401
+   ✓ Webhook Triggers & Tenant Isolation E2E (Supertest) > rejects invalid X-Webhook-Signature with 401
+   ✓ Webhook Triggers & Tenant Isolation E2E (Supertest) > rejects archived workflow triggers with 400
+   ✓ Webhook Triggers & Tenant Isolation E2E (Supertest) > rejects suspended tenant triggers with 403
+   ✓ Webhook Triggers & Tenant Isolation E2E (Supertest) > accepts valid HMAC-signed trigger and isolates runs between Tenant A and Tenant B
+   ✓ Webhook Triggers & Tenant Isolation E2E (Supertest) > enforces per-tenant rate limit with 429
+ Test Files  2 passed (2)
+      Tests  10 passed (10)
 ```
