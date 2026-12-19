@@ -9,6 +9,7 @@ import type {
 } from '@flowforge/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { summarizeNodeConfig } from '@/lib/workflow-diff';
 import { useWorkflowEditorStore } from '@/store/workflow-editor-store';
 
 interface NodeInspectorProps {
@@ -29,7 +30,7 @@ const OPERATORS: ConditionOperator[] = [
 ];
 
 export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
-  const { nodes, selectedNodeId, updateNodeData, deleteNode } = useWorkflowEditorStore();
+  const { nodes, selectedNodeId, updateNodeData, deleteNode, aiPreview } = useWorkflowEditorStore();
   const node = nodes.find((n) => n.id === selectedNodeId);
 
   if (!node) {
@@ -49,9 +50,32 @@ export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
   }
 
   const { nodeType, label, config } = node.data;
+  const baselineNode = aiPreview?.baseline.nodes.find((n) => n.id === node.id);
+  const proposedNode = aiPreview?.proposed.nodes.find((n) => n.id === node.id);
+  const isModifiedInPreview = node.data.diffStatus === 'modified' && baselineNode && proposedNode;
 
   return (
     <div className="space-y-4 p-4 text-xs">
+      {isModifiedInPreview && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/75 p-3 space-y-1.5">
+          <p className="text-[11px] font-semibold text-amber-900">AI Proposed Changes</p>
+          {baselineNode.label !== proposedNode.label && (
+            <div className="text-[11px] space-y-0.5">
+              <span className="text-neutral-500">Label:</span>
+              <p className="text-rose-700 line-through">− {baselineNode.label}</p>
+              <p className="text-emerald-700 font-medium">+ {proposedNode.label}</p>
+            </div>
+          )}
+          <div className="font-mono text-[10px] space-y-0.5">
+            <p className="text-rose-700 line-through break-all">
+              − {summarizeNodeConfig(baselineNode)}
+            </p>
+            <p className="text-emerald-700 font-medium break-all">
+              + {summarizeNodeConfig(proposedNode)}
+            </p>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
           {nodeType.replace('_', ' ')} <span className="font-mono text-neutral-400">({node.id})</span>

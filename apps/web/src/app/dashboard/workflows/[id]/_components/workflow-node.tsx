@@ -63,15 +63,36 @@ export function WorkflowCanvasNode({ data, selected }: NodeProps & { data: FlowN
   const meta = styles[data.nodeType];
   const Icon = meta.icon;
   const preview = getConfigPreview(data);
+  const diffStatus = data.diffStatus;
+
+  const containerStyle =
+    diffStatus === 'added'
+      ? 'border-dashed border-emerald-400 bg-emerald-50/80 ring-1 ring-emerald-500/25 shadow-[0_10px_28px_rgba(16,185,129,0.12)]'
+      : diffStatus === 'modified'
+        ? 'border-amber-400 bg-amber-50/55 ring-2 ring-amber-400/30 shadow-[0_10px_28px_rgba(245,158,11,0.12)]'
+        : diffStatus === 'removed'
+          ? 'opacity-50 border-dashed border-rose-300 bg-rose-50/60 ring-1 ring-rose-400/20'
+          : selected
+            ? 'border-white bg-white/90 ring-2 ring-neutral-950 shadow-[0_14px_34px_rgba(0,0,0,0.10),inset_0_1px_0_0_rgba(255,255,255,0.95)]'
+            : 'border-white bg-white/90 ring-1 ring-neutral-950/[0.08] shadow-[0_8px_24px_rgba(0,0,0,0.05),inset_0_1px_0_0_rgba(255,255,255,0.95)] hover:ring-neutral-950/15';
 
   return (
     <div
-      className={`min-w-[236px] max-w-[260px] rounded-2xl border border-white bg-white/90 px-3.5 py-3 backdrop-blur-xl transition-all ${
-        selected
-          ? 'ring-2 ring-neutral-950 shadow-[0_14px_34px_rgba(0,0,0,0.10),inset_0_1px_0_0_rgba(255,255,255,0.95)]'
-          : 'ring-1 ring-neutral-950/[0.08] shadow-[0_8px_24px_rgba(0,0,0,0.05),inset_0_1px_0_0_rgba(255,255,255,0.95)] hover:ring-neutral-950/15'
-      }`}
+      className={`relative min-w-[236px] max-w-[260px] rounded-2xl border px-3.5 py-3 backdrop-blur-xl transition-all ${containerStyle}`}
     >
+      {diffStatus && (
+        <span
+          className={`absolute -top-2.5 right-3 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow-xs ring-1 ${
+            diffStatus === 'added'
+              ? 'bg-emerald-600 text-white ring-emerald-500'
+              : diffStatus === 'modified'
+                ? 'bg-amber-500 text-white ring-amber-400'
+                : 'bg-rose-600 text-white ring-rose-500'
+          }`}
+        >
+          {diffStatus === 'added' ? '+ New' : diffStatus === 'modified' ? '~ Modified' : '− Removed'}
+        </span>
+      )}
       {data.nodeType !== 'trigger' && (
         <Handle
           type="target"
@@ -88,13 +109,27 @@ export function WorkflowCanvasNode({ data, selected }: NodeProps & { data: FlowN
           <p className="text-[10px] font-medium uppercase tracking-wider text-neutral-400">
             {meta.typeLabel}
           </p>
-          <p className="truncate text-[13px] font-semibold text-neutral-950">{data.label}</p>
+          {data.previousLabel ? (
+            <div className="space-y-0.5">
+              <p className="truncate text-[11px] text-rose-600 line-through">{data.previousLabel}</p>
+              <p className="truncate text-[13px] font-semibold text-neutral-950">{data.label}</p>
+            </div>
+          ) : (
+            <p className="truncate text-[13px] font-semibold text-neutral-950">{data.label}</p>
+          )}
         </div>
       </div>
 
-      <div className="mt-2.5 truncate rounded-lg border border-neutral-950/[0.05] bg-neutral-950/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-neutral-600">
-        {preview}
-      </div>
+      {diffStatus === 'modified' && data.previousSummary && data.previousSummary !== preview ? (
+        <div className="mt-2.5 space-y-1 rounded-lg border border-amber-200/80 bg-white/80 p-2 font-mono text-[10px]">
+          <p className="truncate text-rose-700 line-through">− {data.previousSummary}</p>
+          <p className="truncate text-emerald-700 font-medium">+ {preview}</p>
+        </div>
+      ) : (
+        <div className="mt-2.5 truncate rounded-lg border border-neutral-950/[0.05] bg-neutral-950/[0.03] px-2.5 py-1.5 font-mono text-[11px] text-neutral-600">
+          {preview}
+        </div>
+      )}
 
       {data.nodeType === 'trigger' && (
         <>

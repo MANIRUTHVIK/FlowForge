@@ -1,11 +1,13 @@
 'use client';
 
 import '@xyflow/react/dist/style.css';
-import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow } from '@xyflow/react';
 import {
+  ArrowUpRight,
   Check,
   CheckSquare,
   Copy,
@@ -28,9 +30,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { API_BASE_URL, apiRequest } from '@/lib/api-client';
+import { computeGraphDiff } from '@/lib/workflow-diff';
 import { useWorkflowEditorStore } from '@/store/workflow-editor-store';
 import { AiAssistantDrawer } from './_components/ai-assistant-drawer';
 import { NodeInspector } from './_components/node-inspector';
+import { WorkflowDiffCard } from './_components/workflow-diff-card';
 import { WorkflowCanvasNode } from './_components/workflow-node';
 
 const nodeTypes = { workflowNode: WorkflowCanvasNode };
@@ -54,6 +58,7 @@ interface WorkflowDetailResponse {
 
 export default function WorkflowBuilderPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const workflowId = params.id;
   const queryClient = useQueryClient();
 
@@ -65,19 +70,28 @@ export default function WorkflowBuilderPage() {
     onEdgesChange,
     onConnect,
     selectNode,
+    selectedNodeId,
     selectedEdgeId,
     selectEdge,
+    deleteNode,
     deleteEdge,
     addNode,
     arrangeNodes,
     toWorkflowGraph,
     isDirty,
     markClean,
+    aiPreview,
+    setAiPreviewMode,
+    acceptAiPreview,
+    rejectAiPreview,
   } = useWorkflowEditorStore();
 
   const [rightTab, setRightTab] = useState<'inspector' | 'trigger' | 'ai'>('inspector');
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(
+    () => typeof window === 'undefined' || window.innerWidth >= 1024,
+  );
   const [showSecretModal, setShowSecretModal] = useState(false);
+  const [pendingLeaveHref, setPendingLeaveHref] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     | { type: 'save_draft' }
     | { type: 'publish' }
@@ -87,6 +101,13 @@ export default function WorkflowBuilderPage() {
   >(null);
   const [copiedField, setCopiedField] = useState<'url' | 'secret' | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [lastTestResult, setLastTestResult] = useState<{
+    ok: boolean;
+    runId?: string;
+    status: string;
+    message?: string;
+    timestamp: string;
+  } | null>(null);
 
   function showToast(type: 'success' | 'error', text: string) {
     setToast({ type, text });
@@ -222,17 +243,135 @@ export default function WorkflowBuilderPage() {
       );
       const json = await res.json();
       if (!res.ok || json.success === false || (typeof json.statusCode === 'number' && json.statusCode >= 400)) {
-        showToast('error', `Trigger failed (${res.status}): ${json.message ?? json.error ?? 'Internal server error'}`);
+        const msg = json.message ?? json.error ?? 'Internal server error';
+        setLastTestResult({
+          ok: false,
+          status: `ERROR ${res.status}`,
+          message: msg,
+          timestamp: new Date().toLocaleTimeString(),
+        });
+        showToast('error', `Trigger failed (${res.status}): ${msg}`);
         return;
       }
-      showToast('success', `Trigger succeeded: ${JSON.stringify(json.data ?? json)}`);
+      const runData = json.data as { runId?: string; id?: string; status?: string } | undefined;
+      const runId = runData?.runId ?? runData?.id;
+      const status = runData?.status ?? 'TRIGGERED';
+      setLastTestResult({
+        ok: true,
+        runId,
+        status,
+        timestamp: new Date().toLocaleTimeString(),
+      });
+      showToast('success', `Trigger succeeded (${status})`);
     } catch (err) {
-      showToast('error', `Trigger error: ${err instanceof Error ? err.message : 'Invalid JSON'}`);
+      const msg = err instanceof Error ? err.message : 'Invalid JSON';
+      setLastTestResult({
+        ok: false,
+        status: 'CLIENT ERROR',
+        message: msg,
+        timestamp: new Date().toLocaleTimeString(),
+      });
+      showToast('error', `Trigger error: ${msg}`);
     }
   }
 
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const inInput =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!confirmAction && !pendingLeaveHref && !showSecretModal) {
+          setConfirmAction({ type: 'save_draft' });
+        }
+        return;
+      }
+
+      if (inInput) return;
+
+      if (e.key === 'Escape') {
+        if (showSecretModal) {
+          setShowSecretModal(false);
+        } else if (aiPreview) {
+          rejectAiPreview();
+        } else {
+          selectNode(null);
+          selectEdge(null);
+        }
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !aiPreview) {
+        if (selectedEdgeId) {
+          e.preventDefault();
+          deleteEdge(selectedEdgeId);
+        } else if (selectedNodeId) {
+          const selectedNode = nodes.find((n) => n.id === selectedNodeId);
+          if (selectedNode && selectedNode.data.nodeType !== 'trigger') {
+            e.preventDefault();
+            deleteNode(selectedNodeId);
+          }
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    aiPreview,
+    confirmAction,
+    deleteEdge,
+    deleteNode,
+    nodes,
+    pendingLeaveHref,
+    rejectAiPreview,
+    selectEdge,
+    selectNode,
+    selectedEdgeId,
+    selectedNodeId,
+    showSecretModal,
+  ]);
+
   const wf = wfRes?.data?.workflow;
   const defaultTaskTypeId = taskTypesRes?.data?.[0]?.id;
+
+  const hasUnsaved = isDirty || Boolean(aiPreview);
+
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+    function handleLinkClick(e: MouseEvent) {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const anchor = (e.target as HTMLElement | null)?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const href = anchor.getAttribute('href');
+      if (!href || !href.startsWith('/') || href === window.location.pathname) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingLeaveHref(href);
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('click', handleLinkClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('click', handleLinkClick, true);
+    };
+  }, [hasUnsaved]);
+
+  const draftDiff = useMemo(() => {
+    if (confirmAction?.type !== 'save_draft' && confirmAction?.type !== 'publish') return null;
+    const saved = wfRes?.data?.draft?.graphJson;
+    if (!saved) return null;
+    return computeGraphDiff(saved, toWorkflowGraph());
+  }, [confirmAction?.type, wfRes?.data?.draft?.graphJson, toWorkflowGraph]);
 
   const activeVersion = (wfRes?.data?.versions ?? []).find((v) => v.id === wf?.publishedVersionId);
 
@@ -379,11 +518,74 @@ export default function WorkflowBuilderPage() {
               Arrange
             </button>
           </div>
+
+          {/* Floating Bottom-Center AI Diff Review Bar */}
+          {aiPreview && (
+            <div className="absolute bottom-5 left-1/2 z-30 -translate-x-1/2 flex flex-wrap items-center gap-3 rounded-2xl border border-white bg-white/92 px-3.5 py-2 backdrop-blur-2xl ring-1 ring-neutral-950/[0.1] shadow-[0_14px_40px_rgba(0,0,0,0.14),inset_0_1px_0_0_rgba(255,255,255,0.95)]">
+              <div className="flex items-center gap-2 text-xs">
+                <Sparkles className="h-3.5 w-3.5 text-neutral-950" />
+                <span className="font-semibold text-neutral-950">AI Preview</span>
+                <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                  {aiPreview.diff.added.length + aiPreview.diff.addedEdges.length > 0 && (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 ring-1 ring-emerald-200">
+                      +{aiPreview.diff.added.length + aiPreview.diff.addedEdges.length}
+                    </span>
+                  )}
+                  {aiPreview.diff.modified.length > 0 && (
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700 ring-1 ring-amber-200">
+                      ~{aiPreview.diff.modified.length}
+                    </span>
+                  )}
+                  {aiPreview.diff.removed.length + aiPreview.diff.removedEdges.length > 0 && (
+                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-rose-700 ring-1 ring-rose-200">
+                      −{aiPreview.diff.removed.length + aiPreview.diff.removedEdges.length}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center rounded-xl bg-neutral-950/[0.05] p-0.5 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setAiPreviewMode('diff')}
+                  className={`rounded-lg px-2.5 py-1 transition-all cursor-pointer ${
+                    aiPreview.mode === 'diff'
+                      ? 'bg-neutral-950 text-white shadow-xs'
+                      : 'text-neutral-600 hover:text-neutral-950'
+                  }`}
+                >
+                  Diff
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiPreviewMode('proposed')}
+                  className={`rounded-lg px-2.5 py-1 transition-all cursor-pointer ${
+                    aiPreview.mode === 'proposed'
+                      ? 'bg-neutral-950 text-white shadow-xs'
+                      : 'text-neutral-600 hover:text-neutral-950'
+                  }`}
+                >
+                  Proposed
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="outline" onClick={rejectAiPreview}>
+                  <X className="h-3.5 w-3.5" />
+                  Reject
+                </Button>
+                <Button size="sm" onClick={acceptAiPreview}>
+                  <Check className="h-3.5 w-3.5" />
+                  Accept Changes
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Single Unified Floating Right Panel */}
         {drawerOpen && (
-          <div className="my-3 mr-3 flex w-[380px] shrink-0 flex-col overflow-hidden rounded-2xl border border-white bg-white/85 backdrop-blur-2xl ring-1 ring-neutral-950/[0.06] shadow-[0_12px_40px_rgba(0,0,0,0.06),inset_0_1px_0_0_rgba(255,255,255,0.9)]">
+          <div className="fixed inset-y-3 right-3 z-40 flex w-[calc(100vw-1.5rem)] max-w-[380px] shrink-0 flex-col overflow-hidden rounded-2xl border border-white bg-white/90 backdrop-blur-2xl ring-1 ring-neutral-950/[0.06] shadow-[0_12px_40px_rgba(0,0,0,0.12),inset_0_1px_0_0_rgba(255,255,255,0.9)] lg:static lg:my-3 lg:mr-3 lg:w-[380px] lg:bg-white/85">
             {/* Segmented Pill Switcher */}
             <div className="mx-3 mt-3 grid shrink-0 grid-cols-3 gap-1 rounded-xl bg-neutral-950/[0.05] p-1">
               <button
@@ -514,8 +716,8 @@ export default function WorkflowBuilderPage() {
                           Test Payload (JSON)
                         </label>
                         <textarea
-                          rows={4}
-                          className="w-full rounded-xl border border-neutral-200/80 bg-white/80 p-2.5 font-mono text-[11px] text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
+                          rows={8}
+                          className="min-h-[160px] w-full resize-y rounded-xl border border-neutral-200/80 bg-white/80 p-3 font-mono text-xs leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
                           value={testPayload}
                           onChange={(e) => setTestPayload(e.target.value)}
                         />
@@ -553,6 +755,54 @@ export default function WorkflowBuilderPage() {
                           cURL
                         </Button>
                       </div>
+
+                      {lastTestResult && (
+                        <div
+                          className={`rounded-xl border p-3 text-xs space-y-2 ${
+                            lastTestResult.ok
+                              ? 'border-emerald-200/80 bg-emerald-50/70'
+                              : 'border-rose-200/80 bg-rose-50/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge
+                              variant={
+                                !lastTestResult.ok
+                                  ? 'danger'
+                                  : lastTestResult.status === 'COMPLETED'
+                                    ? 'success'
+                                    : lastTestResult.status === 'WAITING_FOR_TASK'
+                                      ? 'warning'
+                                      : 'default'
+                              }
+                            >
+                              {lastTestResult.status}
+                            </Badge>
+                            <span className="text-[10px] text-neutral-500">
+                              {lastTestResult.timestamp}
+                            </span>
+                          </div>
+                          {lastTestResult.message && (
+                            <p className="text-[11px] text-rose-700 break-words">
+                              {lastTestResult.message}
+                            </p>
+                          )}
+                          {lastTestResult.runId && (
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <code className="truncate font-mono text-[10px] text-neutral-600">
+                                {lastTestResult.runId}
+                              </code>
+                              <Link
+                                href={`/dashboard/runs/${lastTestResult.runId}`}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-neutral-950 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-neutral-800 transition-colors"
+                              >
+                                Inspect Run
+                                <ArrowUpRight className="h-3 w-3" />
+                              </Link>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -650,6 +900,48 @@ export default function WorkflowBuilderPage() {
                 onSettled: () => setConfirmAction(null),
               });
             }
+          }}
+        >
+          {draftDiff && (
+            <WorkflowDiffCard
+              diff={draftDiff}
+              title="Changes Since Last Saved Draft"
+              emptyText="No changes from saved draft"
+            />
+          )}
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          open={pendingLeaveHref !== null}
+          title="You have unsaved changes"
+          description="Save your workflow draft before leaving, or discard your unsaved edits."
+          confirmLabel="Save Draft & Leave"
+          cancelLabel="Stay"
+          variant="danger"
+          loading={saveMutation.isPending}
+          secondaryAction={{
+            label: 'Leave Without Saving',
+            variant: 'destructive',
+            onClick: () => {
+              const target = pendingLeaveHref;
+              if (aiPreview) rejectAiPreview();
+              markClean();
+              setPendingLeaveHref(null);
+              if (target) router.push(target);
+            },
+          }}
+          onCancel={() => setPendingLeaveHref(null)}
+          onConfirm={() => {
+            const target = pendingLeaveHref;
+            if (aiPreview) acceptAiPreview();
+            saveMutation.mutate(undefined, {
+              onSuccess: (res) => {
+                if (res.success && target) {
+                  setPendingLeaveHref(null);
+                  router.push(target);
+                }
+              },
+            });
           }}
         />
 

@@ -5,7 +5,9 @@ import { Sparkles, Send, Check, X, Plus } from 'lucide-react';
 import type { WorkflowGraph } from '@flowforge/contracts';
 import { Button } from '@/components/ui/button';
 import { API_BASE_URL, apiRequest, getAuthToken } from '@/lib/api-client';
+import { computeGraphDiff } from '@/lib/workflow-diff';
 import { useWorkflowEditorStore } from '@/store/workflow-editor-store';
+import { WorkflowDiffCard } from './workflow-diff-card';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -17,66 +19,8 @@ interface ChatMessage {
   decision?: 'accepted' | 'rejected';
 }
 
-function summarizeNodeConfig(node: WorkflowGraph['nodes'][number]): string {
-  if (node.type === 'condition') {
-    const rules = node.config.rules
-      .map((r) => `${r.left} ${r.operator} ${r.right ?? ''}`.trim())
-      .join(` ${node.config.combinator} `);
-    return rules || 'Condition rules';
-  }
-  if (node.type === 'outbound_webhook') {
-    return `${node.config.method} ${node.config.url}`;
-  }
-  if (node.type === 'task') {
-    return `Task: ${node.config.title}`;
-  }
-  return 'Inbound Webhook Trigger';
-}
-
 function isSameGraphStructure(a: WorkflowGraph, b: WorkflowGraph): boolean {
-  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return false;
-  const aNodes = new Map(a.nodes.map((n) => [n.id, `${n.type}:${n.label}`]));
-  for (const n of b.nodes) {
-    if (aNodes.get(n.id) !== `${n.type}:${n.label}`) return false;
-  }
-  const edgeKey = (e: WorkflowGraph['edges'][number]) =>
-    `${e.source}:${e.sourceHandle ?? 'default'}->${e.target}`;
-  const aEdges = new Set(a.edges.map(edgeKey));
-  return b.edges.every((e) => aEdges.has(edgeKey(e)));
-}
-
-function computeGraphDiff(current: WorkflowGraph, proposed: WorkflowGraph) {
-  const currentNodes = new Map(current.nodes.map((n) => [n.id, n]));
-  const proposedNodes = new Map(proposed.nodes.map((n) => [n.id, n]));
-  const labelFor = (id: string) =>
-    proposedNodes.get(id)?.label ?? currentNodes.get(id)?.label ?? id;
-
-  const added = proposed.nodes.filter((n) => !currentNodes.has(n.id));
-  const removed = current.nodes.filter((n) => !proposedNodes.has(n.id));
-  const modified = proposed.nodes.filter((n) => {
-    const prev = currentNodes.get(n.id);
-    return prev && JSON.stringify(prev) !== JSON.stringify(n);
-  });
-
-  const edgeKey = (e: WorkflowGraph['edges'][number]) =>
-    `${e.source}:${e.sourceHandle ?? 'default'}->${e.target}`;
-  const currentEdgeKeys = new Set(current.edges.map(edgeKey));
-  const proposedEdgeKeys = new Set(proposed.edges.map(edgeKey));
-
-  const addedEdges = proposed.edges
-    .filter((e) => !currentEdgeKeys.has(edgeKey(e)))
-    .map((e) => ({
-      id: e.id,
-      text: `${labelFor(e.source)} ${e.sourceHandle && e.sourceHandle !== 'default' ? `[${e.sourceHandle}] ` : ''}→ ${labelFor(e.target)}`,
-    }));
-  const removedEdges = current.edges
-    .filter((e) => !proposedEdgeKeys.has(edgeKey(e)))
-    .map((e) => ({
-      id: e.id,
-      text: `${labelFor(e.source)} ${e.sourceHandle && e.sourceHandle !== 'default' ? `[${e.sourceHandle}] ` : ''}→ ${labelFor(e.target)}`,
-    }));
-
-  return { added, removed, modified, addedEdges, removedEdges };
+  return computeGraphDiff(a, b).totalChanges === 0;
 }
 
 const WELCOME_MESSAGE: ChatMessage = {
@@ -94,17 +38,29 @@ export function AiAssistantDrawer({
   onClose: () => void;
   embedded?: boolean;
 }) {
-  const { toWorkflowGraph, loadGraph } = useWorkflowEditorStore();
+  const {
+    toWorkflowGraph,
+    loadGraph,
+    aiPreview,
+    startAiPreview,
+    acceptAiPreview,
+    rejectAiPreview,
+  } = useWorkflowEditorStore();
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [fetchingHistory, setFetchingHistory] = useState(true);
   const [streamStatus, setStreamStatus] = useState<string>('Thinking...');
-  const [streamBytes, setStreamBytes] = useState(0);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [snapshotBeforeAi, setSnapshotBeforeAi] = useState<WorkflowGraph | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   function handleAcceptDraft(msgIndex: number, proposed: WorkflowGraph) {
+    if (aiPreview) {
+      acceptAiPreview();
+      return;
+    }
     setSnapshotBeforeAi((prev) => prev ?? toWorkflowGraph());
     loadGraph(proposed);
     setMessages((prev) =>
@@ -113,6 +69,10 @@ export function AiAssistantDrawer({
   }
 
   function handleRejectDraft(msgIndex: number) {
+    if (aiPreview) {
+      rejectAiPreview();
+      return;
+    }
     if (snapshotBeforeAi) {
       loadGraph(snapshotBeforeAi);
       setSnapshotBeforeAi(null);
@@ -125,39 +85,44 @@ export function AiAssistantDrawer({
   useEffect(() => {
     let active = true;
     async function loadLatestConversation() {
-      const listRes = await apiRequest<Array<{ id: string; workflowId: string | null }>>(
-        '/api/v1/ai/conversations',
-      );
-      if (!active || !listRes.success || !listRes.data) return;
-      const match = listRes.data.find((c) => c.workflowId === workflowId);
-      if (!match) return;
+      setFetchingHistory(true);
+      try {
+        const listRes = await apiRequest<Array<{ id: string; workflowId: string | null }>>(
+          '/api/v1/ai/conversations',
+        );
+        if (!active || !listRes.success || !listRes.data) return;
+        const match = listRes.data.find((c) => c.workflowId === workflowId);
+        if (!match) return;
 
-      const detailRes = await apiRequest<{
-        conversation: { id: string; draftGraphJson?: WorkflowGraph | null };
-        messages: Array<{ role: 'user' | 'assistant'; content: string }>;
-      }>(`/api/v1/ai/conversations/${match.id}`);
-      if (!active || !detailRes.success || !detailRes.data) return;
+        const detailRes = await apiRequest<{
+          conversation: { id: string; draftGraphJson?: WorkflowGraph | null };
+          messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+        }>(`/api/v1/ai/conversations/${match.id}`);
+        if (!active || !detailRes.success || !detailRes.data) return;
 
-      const currentCanvas = toWorkflowGraph();
-      const draftGraph = detailRes.data.conversation.draftGraphJson;
-      const alreadyApplied =
-        Boolean(draftGraph) && isSameGraphStructure(draftGraph!, currentCanvas);
+        const currentCanvas = toWorkflowGraph();
+        const draftGraph = detailRes.data.conversation.draftGraphJson;
+        const alreadyApplied =
+          Boolean(draftGraph) && isSameGraphStructure(draftGraph!, currentCanvas);
 
-      setConversationId(detailRes.data.conversation.id);
-      if (detailRes.data.messages.length > 0) {
-        setMessages([
-          WELCOME_MESSAGE,
-          ...detailRes.data.messages.map((m, idx, arr) => ({
-            role: m.role,
-            content: m.content,
-            ...(idx === arr.length - 1 && m.role === 'assistant' && draftGraph
-              ? {
-                  graph: draftGraph,
-                  ...(alreadyApplied ? { decision: 'accepted' as const } : {}),
-                }
-              : {}),
-          })),
-        ]);
+        setConversationId(detailRes.data.conversation.id);
+        if (detailRes.data.messages.length > 0) {
+          setMessages([
+            WELCOME_MESSAGE,
+            ...detailRes.data.messages.map((m, idx, arr) => ({
+              role: m.role,
+              content: m.content,
+              ...(idx === arr.length - 1 && m.role === 'assistant' && draftGraph
+                ? {
+                    graph: draftGraph,
+                    ...(alreadyApplied ? { decision: 'accepted' as const } : {}),
+                  }
+                : {}),
+            })),
+          ]);
+        }
+      } finally {
+        if (active) setFetchingHistory(false);
       }
     }
     void loadLatestConversation();
@@ -168,7 +133,7 @@ export function AiAssistantDrawer({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading, streamBytes]);
+  }, [messages, loading, isStreaming]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
@@ -179,7 +144,7 @@ export function AiAssistantDrawer({
     setMessages((prev) => [...prev, { role: 'user', content: userText }]);
     setLoading(true);
     setStreamStatus('Connecting...');
-    setStreamBytes(0);
+    setIsStreaming(false);
 
     try {
       const token = getAuthToken();
@@ -233,20 +198,43 @@ export function AiAssistantDrawer({
           if (payload.type === 'status') {
             setStreamStatus(payload.text);
           } else if (payload.type === 'chunk') {
-            setStreamBytes((n) => n + payload.delta.length);
+            setIsStreaming(true);
           } else if (payload.type === 'done') {
             setConversationId(payload.data.conversationId);
-            const baselineGraph = toWorkflowGraph();
-            setMessages((prev) => [
-              ...prev,
-              {
-                role: 'assistant',
-                content: payload.data.reply,
-                questions: payload.data.questions,
-                graph: payload.data.graph,
-                ...(payload.data.graph ? { baselineGraph } : {}),
-              },
-            ]);
+            const baselineGraph = aiPreview ? aiPreview.baseline : toWorkflowGraph();
+            const proposedGraph = payload.data.graph;
+            let insertedIdx = -1;
+            setMessages((prev) => {
+              insertedIdx = prev.length;
+              return [
+                ...prev,
+                {
+                  role: 'assistant',
+                  content: payload.data.reply,
+                  questions: payload.data.questions,
+                  graph: proposedGraph,
+                  ...(proposedGraph ? { baselineGraph } : {}),
+                },
+              ];
+            });
+            if (proposedGraph && computeGraphDiff(baselineGraph, proposedGraph).totalChanges > 0) {
+              startAiPreview(proposedGraph, {
+                onAccept: () => {
+                  setMessages((prev) =>
+                    prev.map((msg, i) =>
+                      i === insertedIdx ? { ...msg, decision: 'accepted' } : msg,
+                    ),
+                  );
+                },
+                onReject: () => {
+                  setMessages((prev) =>
+                    prev.map((msg, i) =>
+                      i === insertedIdx ? { ...msg, decision: 'rejected' } : msg,
+                    ),
+                  );
+                },
+              });
+            }
           } else if (payload.type === 'error') {
             throw new Error(payload.message);
           }
@@ -266,7 +254,7 @@ export function AiAssistantDrawer({
       ]);
     } finally {
       setLoading(false);
-      setStreamBytes(0);
+      setIsStreaming(false);
     }
   }
 
@@ -304,7 +292,14 @@ export function AiAssistantDrawer({
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
-        {messages.map((m, idx) => (
+        {fetchingHistory ? (
+          <div className="space-y-3 animate-pulse">
+            <div className="mr-4 h-14 rounded-xl bg-neutral-950/[0.05]" />
+            <div className="ml-8 h-10 rounded-xl bg-neutral-950/[0.08]" />
+            <div className="mr-4 h-20 rounded-xl bg-neutral-950/[0.05]" />
+          </div>
+        ) : (
+          messages.map((m, idx) => (
           <div
             key={idx}
             className={`rounded-lg p-3 text-xs ${
@@ -324,88 +319,18 @@ export function AiAssistantDrawer({
               </ul>
             )}
             {m.graph && (() => {
-              const baseline = m.baselineGraph ?? toWorkflowGraph();
+              const baseline = m.baselineGraph ?? (aiPreview?.baseline ?? toWorkflowGraph());
               const diff = computeGraphDiff(baseline, m.graph);
-              const totalChanges =
-                diff.added.length +
-                diff.removed.length +
-                diff.modified.length +
-                diff.addedEdges.length +
-                diff.removedEdges.length;
+              const totalChanges = diff.totalChanges;
 
               return (
-                <div className="mt-3 rounded-lg border border-slate-200 bg-white overflow-hidden shadow-xs">
-                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700">
-                    <span>Workflow Diff</span>
-                    <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                      {diff.added.length + diff.addedEdges.length > 0 && (
-                        <span className="text-emerald-700">
-                          +{diff.added.length + diff.addedEdges.length}
-                        </span>
-                      )}
-                      {diff.removed.length + diff.removedEdges.length > 0 && (
-                        <span className="text-rose-700">
-                          −{diff.removed.length + diff.removedEdges.length}
-                        </span>
-                      )}
-                      {diff.modified.length > 0 && (
-                        <span className="text-amber-700">~{diff.modified.length}</span>
-                      )}
-                      {totalChanges === 0 && <span className="text-slate-400">No changes</span>}
-                    </div>
-                  </div>
-
-                  <div className="max-h-56 overflow-y-auto p-2.5 space-y-1.5 font-mono text-[11px]">
-                    {diff.added.map((n) => (
-                      <div key={`add-${n.id}`} className="rounded bg-emerald-50 px-2 py-1 text-emerald-900 border-l-2 border-emerald-500">
-                        <div className="flex items-center gap-1.5 font-semibold">
-                          <span>+</span>
-                          <span className="truncate">{n.label}</span>
-                          <span className="ml-auto text-[10px] font-normal opacity-75">{n.type}</span>
-                        </div>
-                        <p className="mt-0.5 truncate pl-3.5 text-[10px] text-emerald-700">
-                          {summarizeNodeConfig(n)}
-                        </p>
-                      </div>
-                    ))}
-                    {diff.modified.map((n) => (
-                      <div key={`mod-${n.id}`} className="rounded bg-amber-50 px-2 py-1 text-amber-900 border-l-2 border-amber-500">
-                        <div className="flex items-center gap-1.5 font-semibold">
-                          <span>~</span>
-                          <span className="truncate">{n.label}</span>
-                          <span className="ml-auto text-[10px] font-normal opacity-75">{n.type}</span>
-                        </div>
-                        <p className="mt-0.5 truncate pl-3.5 text-[10px] text-amber-700">
-                          {summarizeNodeConfig(n)}
-                        </p>
-                      </div>
-                    ))}
-                    {diff.removed.map((n) => (
-                      <div key={`rem-${n.id}`} className="rounded bg-rose-50 px-2 py-1 text-rose-900 border-l-2 border-rose-500">
-                        <div className="flex items-center gap-1.5 font-semibold">
-                          <span>−</span>
-                          <span className="truncate">{n.label}</span>
-                          <span className="ml-auto text-[10px] font-normal opacity-75">{n.type}</span>
-                        </div>
-                      </div>
-                    ))}
-                    {diff.addedEdges.map((e) => (
-                      <div key={`e-add-${e.id}`} className="rounded bg-emerald-50/70 px-2 py-0.5 text-[10px] text-emerald-800 border-l-2 border-emerald-400">
-                        + {e.text}
-                      </div>
-                    ))}
-                    {diff.removedEdges.map((e) => (
-                      <div key={`e-rem-${e.id}`} className="rounded bg-rose-50/70 px-2 py-0.5 text-[10px] text-rose-800 border-l-2 border-rose-400">
-                        − {e.text}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="border-t border-slate-100 bg-slate-50 px-3 py-2">
+                <div className="mt-3 space-y-2">
+                  <WorkflowDiffCard diff={diff} />
+                  <div className="rounded-xl border border-neutral-950/[0.06] bg-white/85 px-3 py-2">
                     {m.decision === 'accepted' ? (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-emerald-700">
-                          {snapshotBeforeAi ? 'Applied to canvas (unsaved)' : 'Already applied on canvas'}
+                          {snapshotBeforeAi ? 'Applied to canvas (unsaved)' : 'Applied on canvas'}
                         </span>
                         {snapshotBeforeAi && (
                           <Button size="sm" variant="outline" onClick={() => handleRejectDraft(idx)}>
@@ -415,7 +340,7 @@ export function AiAssistantDrawer({
                         )}
                       </div>
                     ) : m.decision === 'rejected' ? (
-                      <p className="text-[11px] font-medium text-slate-500">
+                      <p className="text-[11px] font-medium text-neutral-500">
                         Suggestion rejected
                       </p>
                     ) : totalChanges === 0 ? (
@@ -423,15 +348,20 @@ export function AiAssistantDrawer({
                         Already applied on canvas
                       </span>
                     ) : (
-                      <div className="flex items-center gap-2">
-                        <Button size="sm" onClick={() => handleAcceptDraft(idx, m.graph!)}>
-                          <Check className="h-3.5 w-3.5" />
-                          Accept Changes
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => handleRejectDraft(idx)}>
-                          <X className="h-3.5 w-3.5" />
-                          Reject
-                        </Button>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-medium text-neutral-500">
+                          Previewing on canvas
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Button size="sm" onClick={() => handleAcceptDraft(idx, m.graph!)}>
+                            <Check className="h-3.5 w-3.5" />
+                            Accept
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => handleRejectDraft(idx)}>
+                            <X className="h-3.5 w-3.5" />
+                            Reject
+                          </Button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -439,24 +369,18 @@ export function AiAssistantDrawer({
               );
             })()}
           </div>
-        ))}
+        ))
+        )}
         {loading && (
           <div className="mr-4 flex items-center gap-2.5 rounded-xl border border-neutral-950/10 bg-neutral-950/[0.04] p-3 text-xs text-neutral-800">
             <Sparkles className="h-4 w-4 shrink-0 animate-pulse text-neutral-950" />
-            <div className="flex-1 space-y-1">
-              <div className="flex items-center gap-1.5 font-medium">
-                <span>{streamBytes > 0 ? 'Streaming workflow...' : streamStatus}</span>
-                <span className="inline-flex gap-0.5">
-                  <span className="h-1 w-1 animate-bounce rounded-full bg-neutral-950 [animation-delay:-0.2s]" />
-                  <span className="h-1 w-1 animate-bounce rounded-full bg-neutral-950 [animation-delay:-0.1s]" />
-                  <span className="h-1 w-1 animate-bounce rounded-full bg-neutral-950" />
-                </span>
-              </div>
-              {streamBytes > 0 && (
-                <p className="text-[10px] text-neutral-500">
-                  Receiving response ({streamBytes} chars)
-                </p>
-              )}
+            <div className="flex items-center gap-1.5 font-medium">
+              <span>{isStreaming ? 'Generating workflow...' : streamStatus}</span>
+              <span className="inline-flex gap-0.5">
+                <span className="h-1 w-1 animate-bounce rounded-full bg-neutral-950 [animation-delay:-0.2s]" />
+                <span className="h-1 w-1 animate-bounce rounded-full bg-neutral-950 [animation-delay:-0.1s]" />
+                <span className="h-1 w-1 animate-bounce rounded-full bg-neutral-950" />
+              </span>
             </div>
           </div>
         )}
