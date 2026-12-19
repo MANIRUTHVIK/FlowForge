@@ -204,8 +204,20 @@ export class TenantController {
         .from(auditLogs)
         .where(whereClause);
       const items = await tx
-        .select()
+        .select({
+          id: auditLogs.id,
+          tenantId: auditLogs.tenantId,
+          actorUserId: auditLogs.actorUserId,
+          actorName: users.name,
+          actorEmail: users.email,
+          action: auditLogs.action,
+          resourceType: auditLogs.resourceType,
+          resourceId: auditLogs.resourceId,
+          metadataJson: auditLogs.metadataJson,
+          createdAt: auditLogs.createdAt,
+        })
         .from(auditLogs)
+        .leftJoin(users, eq(auditLogs.actorUserId, users.id))
         .where(whereClause)
         .orderBy(desc(auditLogs.createdAt))
         .limit(limit)

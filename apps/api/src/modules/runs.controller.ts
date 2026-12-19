@@ -7,8 +7,11 @@ import {
   Param,
   Post,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { and, asc, desc, eq, gte, lte, type SQL } from 'drizzle-orm';
 import { nodeRuns, notifications, tasks, workflowRuns, workflows } from '@flowforge/database';
 import { ok } from '@flowforge/shared';
@@ -46,6 +49,72 @@ export class RunsController {
         .limit(50),
     );
     return ok(rows);
+  }
+
+  @Get('stream')
+  async streamRuns(
+    @CurrentUser() user: AuthPrincipal,
+    @Query('runId') runId: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    const getSnapshotSig = async (): Promise<string> => {
+      return this.db.withTenant(user.tenantId!, async (tx) => {
+        if (runId) {
+          const [run] = await tx
+            .select({ id: workflowRuns.id, status: workflowRuns.status, completedAt: workflowRuns.completedAt })
+            .from(workflowRuns)
+            .where(eq(workflowRuns.id, runId))
+            .limit(1);
+          const steps = await tx
+            .select({ id: nodeRuns.id, status: nodeRuns.status, attempt: nodeRuns.attempt })
+            .from(nodeRuns)
+            .where(eq(nodeRuns.workflowRunId, runId))
+            .orderBy(asc(nodeRuns.startedAt));
+          return JSON.stringify({ run, steps });
+        }
+        const rows = await tx
+          .select({ id: workflowRuns.id, status: workflowRuns.status, completedAt: workflowRuns.completedAt })
+          .from(workflowRuns)
+          .orderBy(desc(workflowRuns.createdAt))
+          .limit(30);
+        return JSON.stringify(rows);
+      });
+    };
+
+    let lastSig = '';
+    try {
+      lastSig = await getSnapshotSig();
+    } catch {
+      // ignore initial error
+    }
+
+    let ticks = 0;
+    const timer = setInterval(async () => {
+      if (res.writableEnded) return;
+      ticks += 1;
+      try {
+        const sig = await getSnapshotSig();
+        if (sig !== lastSig) {
+          lastSig = sig;
+          res.write(`data: ${JSON.stringify({ type: 'runs_updated', runId: runId ?? null })}\n\n`);
+        } else if (ticks % 10 === 0) {
+          res.write(': heartbeat\n\n');
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 1500);
+
+    req.on('close', () => {
+      clearInterval(timer);
+      if (!res.writableEnded) res.end();
+    });
   }
 
   @Get('metrics')
