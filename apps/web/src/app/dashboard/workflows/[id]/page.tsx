@@ -1,0 +1,725 @@
+'use client';
+
+import '@xyflow/react/dist/style.css';
+import { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Background, BackgroundVariant, Controls, MiniMap, ReactFlow } from '@xyflow/react';
+import {
+  Check,
+  CheckSquare,
+  Copy,
+  Eye,
+  GitFork,
+  Globe,
+  LayoutGrid,
+  PanelRightClose,
+  PanelRightOpen,
+  Play,
+  RefreshCw,
+  Rocket,
+  Save,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { WorkflowGraph } from '@flowforge/contracts';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { API_BASE_URL, apiRequest } from '@/lib/api-client';
+import { useWorkflowEditorStore } from '@/store/workflow-editor-store';
+import { AiAssistantDrawer } from './_components/ai-assistant-drawer';
+import { NodeInspector } from './_components/node-inspector';
+import { WorkflowCanvasNode } from './_components/workflow-node';
+
+const nodeTypes = { workflowNode: WorkflowCanvasNode };
+
+interface WorkflowDetailResponse {
+  workflow: {
+    id: string;
+    name: string;
+    webhookToken: string;
+    webhookSigningSecret: string;
+    publishedVersionId: string | null;
+  };
+  draft: { id: string; versionNumber: number; graphJson: WorkflowGraph };
+  versions: Array<{
+    id: string;
+    versionNumber: number;
+    isPublished: boolean;
+    publishedAt: string | null;
+  }>;
+}
+
+export default function WorkflowBuilderPage() {
+  const params = useParams<{ id: string }>();
+  const workflowId = params.id;
+  const queryClient = useQueryClient();
+
+  const {
+    nodes,
+    edges,
+    loadGraph,
+    onNodesChange,
+    onEdgesChange,
+    onConnect,
+    selectNode,
+    selectedEdgeId,
+    selectEdge,
+    deleteEdge,
+    addNode,
+    arrangeNodes,
+    toWorkflowGraph,
+    isDirty,
+    markClean,
+  } = useWorkflowEditorStore();
+
+  const [rightTab, setRightTab] = useState<'inspector' | 'trigger' | 'ai'>('inspector');
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [showSecretModal, setShowSecretModal] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: 'save_draft' }
+    | { type: 'publish' }
+    | { type: 'rotate_secret' }
+    | { type: 'rollback'; versionId: string; versionNumber: number }
+    | null
+  >(null);
+  const [copiedField, setCopiedField] = useState<'url' | 'secret' | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  function showToast(type: 'success' | 'error', text: string) {
+    setToast({ type, text });
+    setTimeout(() => {
+      setToast((curr) => (curr?.text === text ? null : curr));
+    }, 4500);
+  }
+  const [testPayload, setTestPayload] = useState('{\n  "orderId": "ORD-2026",\n  "amount": 1500,\n  "email": "demo@acme.test"\n}');
+
+  const { data: wfRes } = useQuery({
+    queryKey: ['workflow', workflowId],
+    queryFn: () => apiRequest<WorkflowDetailResponse>(`/api/v1/workflows/${workflowId}`),
+  });
+
+  const { data: taskTypesRes } = useQuery({
+    queryKey: ['task-types'],
+    queryFn: () => apiRequest<Array<{ id: string; name: string }>>('/api/v1/task-types'),
+  });
+
+  const { data: usersRes } = useQuery({
+    queryKey: ['tenant-users'],
+    queryFn: () => apiRequest<Array<{ id: string; name: string; email: string }>>('/api/v1/tenant/users'),
+  });
+
+  useEffect(() => {
+    if (wfRes?.data?.draft?.graphJson) {
+      loadGraph(wfRes.data.draft.graphJson);
+    }
+  }, [wfRes?.data?.draft?.id, loadGraph]);
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      apiRequest(`/api/v1/workflows/${workflowId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ graph: toWorkflowGraph() }),
+      }),
+    onSuccess: (res) => {
+      if (res.success) {
+        markClean();
+        showToast('success', 'Draft saved successfully.');
+        queryClient.invalidateQueries({ queryKey: ['workflow', workflowId] });
+      } else {
+        showToast('error', `Save failed: ${res.message ?? res.error ?? 'Unknown error'}`);
+      }
+    },
+    onError: (err) => {
+      showToast('error', err instanceof Error ? err.message : 'Save failed');
+    },
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: async () => {
+      const saveRes = await apiRequest(`/api/v1/workflows/${workflowId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ graph: toWorkflowGraph() }),
+      });
+      if (!saveRes.success) return saveRes;
+      return apiRequest(`/api/v1/workflows/${workflowId}/publish`, { method: 'POST' });
+    },
+    onSuccess: (res) => {
+      if (res.success) {
+        markClean();
+        showToast('success', 'Workflow published live!');
+        queryClient.invalidateQueries({ queryKey: ['workflow', workflowId] });
+      } else {
+        showToast('error', `Publish failed: ${res.message ?? res.error ?? 'Invalid graph'}`);
+      }
+    },
+    onError: (err) => {
+      showToast('error', err instanceof Error ? err.message : 'Publish failed');
+    },
+  });
+
+  const rollbackMutation = useMutation({
+    mutationFn: (versionId: string) =>
+      apiRequest(`/api/v1/workflows/${workflowId}/rollback/${versionId}`, { method: 'POST' }),
+    onSuccess: (res) => {
+      if (res.success) {
+        showToast('success', res.message ?? 'Rolled back to selected version.');
+        queryClient.invalidateQueries({ queryKey: ['workflow', workflowId] });
+      } else {
+        showToast('error', res.message ?? res.error ?? 'Rollback failed');
+      }
+    },
+  });
+
+  const rotateSecretMutation = useMutation({
+    mutationFn: () =>
+      apiRequest(`/api/v1/workflows/${workflowId}/rotate-webhook-secret`, { method: 'POST' }),
+    onSuccess: (res) => {
+      if (res.success) {
+        showToast('success', 'Webhook signing secret rotated.');
+        queryClient.invalidateQueries({ queryKey: ['workflow', workflowId] });
+      } else {
+        showToast('error', res.message ?? res.error ?? 'Rotate failed');
+      }
+    },
+  });
+
+  async function signPayloadHmac(body: string, secret: string): Promise<string> {
+    const enc = new TextEncoder();
+    const key = await window.crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const sigBuf = await window.crypto.subtle.sign('HMAC', key, enc.encode(body));
+    return Array.from(new Uint8Array(sigBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  async function handleTestTrigger() {
+    const wfData = wfRes?.data?.workflow;
+    if (!wfData?.webhookToken) return;
+    showToast('success', 'Triggering workflow...');
+    try {
+      const parsed = JSON.parse(testPayload);
+      const bodyStr = JSON.stringify(parsed);
+      const signature = await signPayloadHmac(bodyStr, wfData.webhookSigningSecret);
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/webhooks/${wfData.webhookToken}?mode=sync`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Webhook-Signature': signature,
+          },
+          body: bodyStr,
+        },
+      );
+      const json = await res.json();
+      if (!res.ok || json.success === false || (typeof json.statusCode === 'number' && json.statusCode >= 400)) {
+        showToast('error', `Trigger failed (${res.status}): ${json.message ?? json.error ?? 'Internal server error'}`);
+        return;
+      }
+      showToast('success', `Trigger succeeded: ${JSON.stringify(json.data ?? json)}`);
+    } catch (err) {
+      showToast('error', `Trigger error: ${err instanceof Error ? err.message : 'Invalid JSON'}`);
+    }
+  }
+
+  const wf = wfRes?.data?.workflow;
+  const defaultTaskTypeId = taskTypesRes?.data?.[0]?.id;
+
+  const activeVersion = (wfRes?.data?.versions ?? []).find((v) => v.id === wf?.publishedVersionId);
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden">
+      {/* Floating Glass Top Toolbar */}
+      <div className="mx-3 mt-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white bg-white/85 px-4 py-2.5 backdrop-blur-2xl ring-1 ring-neutral-950/[0.06] shadow-[0_8px_30px_rgb(0,0,0,0.04),inset_0_1px_0_0_rgba(255,255,255,0.9)]">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-sm font-semibold tracking-tight text-neutral-950">
+            {wf?.name ?? 'Workflow Builder'}
+          </h1>
+          {wfRes?.data?.draft && (
+            <Badge variant="outline">v{wfRes.data.draft.versionNumber} Draft</Badge>
+          )}
+          {activeVersion && (
+            <Badge variant="success">Live v{activeVersion.versionNumber}</Badge>
+          )}
+          {isDirty && <Badge variant="warning">Unsaved changes</Badge>}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedEdgeId && (
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => deleteEdge(selectedEdgeId)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Remove Connection
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => setConfirmAction({ type: 'save_draft' })}>
+            <Save className="h-3.5 w-3.5" />
+            Save Draft
+          </Button>
+          <Button size="sm" onClick={() => setConfirmAction({ type: 'publish' })}>
+            <Rocket className="h-3.5 w-3.5" />
+            Publish
+          </Button>
+          <button
+            type="button"
+            title={drawerOpen ? 'Collapse right panel' : 'Expand right panel'}
+            onClick={() => setDrawerOpen((o) => !o)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200/80 bg-white/80 text-neutral-600 hover:bg-neutral-950/[0.05] hover:text-neutral-950 cursor-pointer transition-colors"
+          >
+            {drawerOpen ? (
+              <PanelRightClose className="h-4 w-4" />
+            ) : (
+              <PanelRightOpen className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Main Workspace */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <div className="relative flex-1 overflow-hidden">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={(_e, n) => {
+              selectNode(n.id);
+              setRightTab('inspector');
+              setDrawerOpen(true);
+            }}
+            onEdgeClick={(_e, edge) => selectEdge(edge.id)}
+            onPaneClick={() => {
+              selectNode(null);
+              selectEdge(null);
+            }}
+            defaultEdgeOptions={{
+              type: 'smoothstep',
+              style: { stroke: '#737373', strokeWidth: 1.75 },
+            }}
+            connectionLineStyle={{ stroke: '#0a0a0a', strokeWidth: 2 }}
+            fitView
+            fitViewOptions={{ padding: 0.3, maxZoom: 0.85 }}
+            minZoom={0.35}
+            maxZoom={1.5}
+          >
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={20}
+              size={1.5}
+              color="rgba(10, 10, 10, 0.24)"
+            />
+            <Controls
+              position="top-left"
+              className="!rounded-xl !border !border-white !bg-white/90 !backdrop-blur-xl !ring-1 !ring-neutral-950/[0.08] !shadow-lg [&>button]:!border-neutral-950/[0.06] [&>button]:!bg-transparent [&>button]:!text-neutral-700 hover:[&>button]:!bg-neutral-950/[0.06]"
+            />
+            <MiniMap
+              position="bottom-left"
+              style={{ width: 136, height: 88 }}
+              className="!overflow-hidden !rounded-xl !border !border-white !bg-white/85 !backdrop-blur-xl !ring-1 !ring-neutral-950/[0.08] !shadow-lg"
+              maskColor="rgba(245, 245, 244, 0.7)"
+              nodeBorderRadius={10}
+              nodeStrokeWidth={2}
+              nodeStrokeColor={(n) => (n.selected ? '#0a0a0a' : '#a3a3a3')}
+              nodeColor={(n) => (n.selected ? '#171717' : '#e5e5e5')}
+            />
+          </ReactFlow>
+
+          {/* Floating Top-Center Node Palette */}
+          <div className="absolute top-4 left-1/2 z-20 -translate-x-1/2 flex items-center gap-1.5 rounded-2xl border border-white bg-white/92 p-1.5 backdrop-blur-2xl ring-1 ring-neutral-950/[0.1] shadow-[0_14px_40px_rgba(0,0,0,0.12),inset_0_1px_0_0_rgba(255,255,255,0.95)]">
+            <span className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+              Add Node
+            </span>
+            <button
+              type="button"
+              onClick={() => addNode('condition')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white cursor-pointer transition-all"
+            >
+              <GitFork className="h-3.5 w-3.5 text-amber-600" />
+              Condition
+            </button>
+            <button
+              type="button"
+              onClick={() => addNode('outbound_webhook')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white cursor-pointer transition-all"
+            >
+              <Globe className="h-3.5 w-3.5 text-neutral-600" />
+              Webhook
+            </button>
+            <button
+              type="button"
+              onClick={() => addNode('task', defaultTaskTypeId)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] px-3 py-1.5 text-xs font-medium text-neutral-800 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white cursor-pointer transition-all"
+            >
+              <CheckSquare className="h-3.5 w-3.5 text-emerald-600" />
+              Task
+            </button>
+            <div className="mx-0.5 h-4 w-px bg-neutral-950/10" />
+            <button
+              type="button"
+              onClick={arrangeNodes}
+              title="Auto-arrange nodes cleanly"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-neutral-950/[0.06] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:border-neutral-950 hover:bg-neutral-950 hover:text-white cursor-pointer transition-all"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Arrange
+            </button>
+          </div>
+        </div>
+
+        {/* Single Unified Floating Right Panel */}
+        {drawerOpen && (
+          <div className="my-3 mr-3 flex w-[380px] shrink-0 flex-col overflow-hidden rounded-2xl border border-white bg-white/85 backdrop-blur-2xl ring-1 ring-neutral-950/[0.06] shadow-[0_12px_40px_rgba(0,0,0,0.06),inset_0_1px_0_0_rgba(255,255,255,0.9)]">
+            {/* Segmented Pill Switcher */}
+            <div className="mx-3 mt-3 grid shrink-0 grid-cols-3 gap-1 rounded-xl bg-neutral-950/[0.05] p-1">
+              <button
+                type="button"
+                onClick={() => setRightTab('inspector')}
+                className={`rounded-lg py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                  rightTab === 'inspector'
+                    ? 'bg-neutral-950 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-950'
+                }`}
+              >
+                Inspect
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('trigger')}
+                className={`rounded-lg py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                  rightTab === 'trigger'
+                    ? 'bg-neutral-950 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-950'
+                }`}
+              >
+                Trigger
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('ai')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium transition-all cursor-pointer ${
+                  rightTab === 'ai'
+                    ? 'bg-neutral-950 text-white shadow-xs'
+                    : 'text-neutral-600 hover:text-neutral-950'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                AI
+              </button>
+            </div>
+
+            {rightTab === 'inspector' && (
+              <div className="flex-1 overflow-y-auto">
+                <NodeInspector
+                  taskTypes={taskTypesRes?.data ?? []}
+                  users={usersRes?.data ?? []}
+                />
+              </div>
+            )}
+
+            {rightTab === 'trigger' && (
+              <div className="flex-1 overflow-y-auto divide-y divide-neutral-950/[0.06]">
+                <div className="p-4 space-y-3">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                    Webhook Trigger & Secret
+                  </h3>
+                  {wf && (
+                    <div className="space-y-3 text-xs">
+                      <div className="flex items-start justify-between gap-2 rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] p-2.5">
+                        <p className="break-all font-mono text-[11px] text-neutral-700">
+                          POST {API_BASE_URL}/api/v1/webhooks/{wf.webhookToken}
+                        </p>
+                        <button
+                          type="button"
+                          title="Copy Webhook URL"
+                          onClick={() => {
+                            navigator.clipboard.writeText(`${API_BASE_URL}/api/v1/webhooks/${wf.webhookToken}`);
+                            setCopiedField('url');
+                            setTimeout(() => setCopiedField(null), 1500);
+                          }}
+                          className="shrink-0 rounded-lg p-1 text-neutral-500 hover:bg-neutral-950/[0.06] hover:text-neutral-900 cursor-pointer"
+                        >
+                          {copiedField === 'url' ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] p-3 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-neutral-700">
+                            Signing Secret
+                          </span>
+                          <code className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] text-neutral-500 ring-1 ring-neutral-950/[0.06]">
+                            •••• •••• ••••
+                          </code>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setShowSecretModal(true)}
+                            title="View full webhook signing secret"
+                          >
+                            <Eye className="h-3 w-3" />
+                            View
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              navigator.clipboard.writeText(wf.webhookSigningSecret);
+                              setCopiedField('secret');
+                              setTimeout(() => setCopiedField(null), 1500);
+                            }}
+                            title="Copy webhook signing secret"
+                          >
+                            {copiedField === 'secret' ? (
+                              <Check className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            {copiedField === 'secret' ? 'Copied' : 'Copy'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setConfirmAction({ type: 'rotate_secret' })}
+                            title="Rotate signing secret"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Rotate
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-neutral-600">
+                          Test Payload (JSON)
+                        </label>
+                        <textarea
+                          rows={4}
+                          className="w-full rounded-xl border border-neutral-200/80 bg-white/80 p-2.5 font-mono text-[11px] text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
+                          value={testPayload}
+                          onChange={(e) => setTestPayload(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="flex gap-2">
+                        <Button size="sm" className="flex-1" onClick={handleTestTrigger}>
+                          <Play className="h-3.5 w-3.5" />
+                          Test Sync Trigger
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            try {
+                              const parsed = JSON.parse(testPayload);
+                              const bodyStr = JSON.stringify(parsed);
+                              const sig = await signPayloadHmac(bodyStr, wf.webhookSigningSecret);
+                              const curlCmd = [
+                                `curl -X POST "${API_BASE_URL}/api/v1/webhooks/${wf.webhookToken}?mode=sync"`,
+                                `  -H "Content-Type: application/json"`,
+                                `  -H "X-Webhook-Signature: ${sig}"`,
+                                `  -H "Idempotency-Key: demo-${Date.now()}"`,
+                                `  -d '${bodyStr.replace(/'/g, "'\\''")}'`,
+                              ].join(' \\\n');
+                              await navigator.clipboard.writeText(curlCmd);
+                              showToast('success', 'Signed cURL command copied to clipboard.');
+                            } catch {
+                              showToast('error', 'Fix invalid JSON payload before copying cURL.');
+                            }
+                          }}
+                          title="Copy signed cURL command"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          cURL
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 space-y-2">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                    Versions
+                  </h3>
+                  {(wfRes?.data?.versions ?? []).map((v) => (
+                    <div key={v.id} className="flex items-center justify-between text-xs py-1">
+                      <span className="flex items-center gap-2 font-medium text-neutral-800">
+                        v{v.versionNumber}
+                        {v.id === wf?.publishedVersionId && <Badge variant="success">Live</Badge>}
+                      </span>
+                      {v.isPublished && v.id !== wf?.publishedVersionId && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setConfirmAction({
+                              type: 'rollback',
+                              versionId: v.id,
+                              versionNumber: v.versionNumber,
+                            })
+                          }
+                        >
+                          Rollback
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {rightTab === 'ai' && (
+              <AiAssistantDrawer
+                workflowId={workflowId}
+                onClose={() => setDrawerOpen(false)}
+                embedded
+              />
+            )}
+          </div>
+        )}
+
+        <ConfirmDialog
+          open={confirmAction !== null}
+          title={
+            confirmAction?.type === 'save_draft'
+              ? 'Save workflow draft?'
+              : confirmAction?.type === 'publish'
+                ? 'Publish workflow version?'
+                : confirmAction?.type === 'rotate_secret'
+                  ? 'Rotate workflow signing secret?'
+                  : `Roll back to v${confirmAction?.versionNumber ?? ''}?`
+          }
+          description={
+            confirmAction?.type === 'save_draft'
+              ? 'This will save your current canvas nodes, connections, and configurations to the draft.'
+              : confirmAction?.type === 'publish'
+                ? 'This will snapshot the current draft as an immutable live version for incoming webhook triggers.'
+                : confirmAction?.type === 'rotate_secret'
+                  ? 'Callers using the old workflow signing secret will fail X-Webhook-Signature verification until updated.'
+                  : 'Incoming webhook triggers will immediately execute this previous published version.'
+          }
+          confirmLabel={
+            confirmAction?.type === 'save_draft'
+              ? 'Save Draft'
+              : confirmAction?.type === 'publish'
+                ? 'Publish'
+                : confirmAction?.type === 'rotate_secret'
+                  ? 'Rotate Secret'
+                  : 'Rollback'
+          }
+          variant={confirmAction?.type === 'rotate_secret' ? 'danger' : 'default'}
+          loading={
+            saveMutation.isPending ||
+            publishMutation.isPending ||
+            rotateSecretMutation.isPending ||
+            rollbackMutation.isPending
+          }
+          onCancel={() => setConfirmAction(null)}
+          onConfirm={() => {
+            if (!confirmAction) return;
+            if (confirmAction.type === 'save_draft') {
+              saveMutation.mutate(undefined, { onSettled: () => setConfirmAction(null) });
+            } else if (confirmAction.type === 'publish') {
+              publishMutation.mutate(undefined, { onSettled: () => setConfirmAction(null) });
+            } else if (confirmAction.type === 'rotate_secret') {
+              rotateSecretMutation.mutate(undefined, {
+                onSettled: () => setConfirmAction(null),
+              });
+            } else {
+              rollbackMutation.mutate(confirmAction.versionId, {
+                onSettled: () => setConfirmAction(null),
+              });
+            }
+          }}
+        />
+
+        {toast && (
+          <div
+            className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-2xl border px-4 py-3 text-xs font-medium backdrop-blur-2xl shadow-xl ${
+              toast.type === 'success'
+                ? 'border-emerald-200 bg-emerald-50/95 text-emerald-800'
+                : 'border-rose-200 bg-rose-50/95 text-rose-800'
+            }`}
+          >
+            <span>{toast.text}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="rounded-lg p-0.5 hover:bg-black/5 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {showSecretModal && wf && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/35 backdrop-blur-xs p-4">
+            <div className="w-full max-w-md rounded-2xl border border-white bg-white/90 p-5 backdrop-blur-2xl ring-1 ring-neutral-950/[0.08] shadow-2xl space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-neutral-950">
+                  Workflow Webhook Signing Secret
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowSecretModal(false)}
+                  className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-950/[0.05] hover:text-neutral-700 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-neutral-500">
+                Use this per-workflow secret to compute the HMAC-SHA256{' '}
+                <code className="font-mono text-neutral-800">X-Webhook-Signature</code> header when
+                triggering this workflow.
+              </p>
+              <div className="rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] p-3 font-mono text-xs text-neutral-950 break-all select-all">
+                {wf.webhookSigningSecret}
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    navigator.clipboard.writeText(wf.webhookSigningSecret);
+                    setCopiedField('secret');
+                    setTimeout(() => setCopiedField(null), 1500);
+                  }}
+                >
+                  {copiedField === 'secret' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedField === 'secret' ? 'Copied' : 'Copy Secret'}
+                </Button>
+                <Button size="sm" onClick={() => setShowSecretModal(false)}>
+                  Done
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
