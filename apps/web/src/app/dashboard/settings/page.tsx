@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Eye, EyeOff } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, KeyRound } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
+import { Select } from '@/components/ui/select';
 import { apiRequest } from '@/lib/api-client';
 import { formatRole } from '@/lib/utils';
 
@@ -119,17 +120,16 @@ export default function TenantSettingsPage() {
               <label className="mb-1 block text-xs font-medium text-neutral-700">
                 Timezone
               </label>
-              <select
+              <Select
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
-                className="h-9 w-full rounded-xl border border-neutral-200/80 bg-white/80 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
               >
                 {POPULAR_TIMEZONES.map((tz) => (
                   <option key={tz.value} value={tz.value}>
                     {tz.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-neutral-700">
@@ -153,15 +153,21 @@ export default function TenantSettingsPage() {
             </div>
           </div>
           {settingsRes?.data?.webhookSigningSecret && (
-            <div className="rounded-xl border border-neutral-950/[0.06] bg-neutral-950/[0.03] p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-medium text-neutral-700">Tenant Signing Secret: </span>
-                  <code className="font-mono text-neutral-950 break-all">
-                    {showTenantSecret
-                      ? settingsRes.data.webhookSigningSecret
-                      : '••••••••••••••••••••••••••••••••'}
-                  </code>
+            <div className="rounded-2xl border border-neutral-950/[0.06] bg-neutral-950/[0.025] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-neutral-950/[0.06] text-neutral-800 ring-1 ring-neutral-950/[0.08]">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-neutral-950">
+                      Tenant Signing Secret
+                    </p>
+                    <p className="text-[11px] text-neutral-500">
+                      Shared HMAC-SHA256 secret accepted in{' '}
+                      <code className="font-mono text-neutral-700">X-Webhook-Signature</code> across all workflows.
+                    </p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -188,9 +194,11 @@ export default function TenantSettingsPage() {
                   </Button>
                 </div>
               </div>
-              <p className="mt-1 text-[11px] text-neutral-500">
-                Shared HMAC-SHA256 secret accepted in <code>X-Webhook-Signature</code> across all workflows in this tenant.
-              </p>
+              <div className="rounded-xl border border-neutral-950/[0.06] bg-white/90 px-3 py-2 font-mono text-xs text-neutral-800 break-all">
+                {showTenantSecret
+                  ? settingsRes.data.webhookSigningSecret
+                  : '•••• •••• •••• •••• •••• ••••'}
+              </div>
             </div>
           )}
         </CardContent>

@@ -7,6 +7,7 @@ import { ArrowRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Select } from '@/components/ui/select';
 import { apiRequest } from '@/lib/api-client';
 
 interface TaskRow {
@@ -60,10 +61,9 @@ export default function TasksPage() {
             <label className="mb-1 block text-xs font-medium text-neutral-700">
               Filter by Workflow
             </label>
-            <select
+            <Select
               value={selectedWorkflowId}
               onChange={(e) => setSelectedWorkflowId(e.target.value)}
-              className="h-9 w-full rounded-xl border border-neutral-200/80 bg-white/80 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
             >
               <option value="">All Workflows</option>
               {(workflowsRes?.data ?? []).map((wf) => (
@@ -71,23 +71,22 @@ export default function TasksPage() {
                   {wf.name}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div className="w-44">
             <label className="mb-1 block text-xs font-medium text-neutral-700">
               Filter by Status
             </label>
-            <select
+            <Select
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="h-9 w-full rounded-xl border border-neutral-200/80 bg-white/80 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
             >
               <option value="">All Statuses</option>
               <option value="PENDING">PENDING</option>
               <option value="COMPLETED">COMPLETED</option>
               <option value="REJECTED">REJECTED</option>
-            </select>
+            </Select>
           </div>
         </div>
       </div>

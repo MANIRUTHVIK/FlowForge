@@ -46,7 +46,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       />
       <div className="relative z-10 flex h-screen w-full overflow-hidden">
         <DashboardSidebar />
-        <main className="h-screen flex-1 overflow-y-auto">{children}</main>
+        <main className="h-screen flex-1 overflow-y-auto pt-12 md:pt-0">{children}</main>
       </div>
     </div>
   );

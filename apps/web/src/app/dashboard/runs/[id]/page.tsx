@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { apiRequest, getStoredUser } from '@/lib/api-client';
+import { useRunStream } from '@/lib/use-run-stream';
 
 interface RunDetailResponse {
   run: {
@@ -36,10 +37,11 @@ export default function RunDetailPage() {
   const currentUser = getStoredUser();
   const [confirmCancel, setConfirmCancel] = useState(false);
 
+  useRunStream(id);
+
   const { data: res, isLoading } = useQuery({
     queryKey: ['run', id],
     queryFn: () => apiRequest<RunDetailResponse>(`/api/v1/runs/${id}`),
-    refetchInterval: 4000,
   });
 
   const cancelMutation = useMutation({

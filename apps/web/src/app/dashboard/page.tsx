@@ -117,7 +117,26 @@ export default function WorkflowsPage() {
         </CardContent>
       </Card>
 
-      {isLoading && <p className="text-sm text-neutral-500">Loading workflows...</p>}
+      {isLoading && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {[0, 1].map((i) => (
+            <Card key={i}>
+              <CardContent className="space-y-4 animate-pulse">
+                <div className="flex items-center gap-2">
+                  <div className="h-5 w-36 rounded-md bg-neutral-950/[0.08]" />
+                  <div className="h-5 w-16 rounded-full bg-neutral-950/[0.05]" />
+                </div>
+                <div className="h-10 w-full rounded-lg bg-neutral-950/[0.04]" />
+                <div className="flex gap-2">
+                  <div className="h-8 w-28 rounded-lg bg-neutral-950/[0.08]" />
+                  <div className="h-8 w-20 rounded-lg bg-neutral-950/[0.05]" />
+                  <div className="h-8 w-20 rounded-lg bg-neutral-950/[0.05]" />
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
 
       {!isLoading && (workflowsRes?.data ?? []).length === 0 && (
         <Card>

@@ -61,7 +61,6 @@ export default function MetricsPage() {
   } else {
     params.set('days', String(days));
   }
-
   const { data: res, isLoading } = useQuery({
     queryKey: ['run-metrics', days, fromDate, toDate],
     queryFn: () => apiRequest<MetricsResponse>(`/api/v1/runs/metrics?${params.toString()}`),

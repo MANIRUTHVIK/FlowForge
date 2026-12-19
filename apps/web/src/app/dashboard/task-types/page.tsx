@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { apiRequest } from '@/lib/api-client';
 
 interface TaskTypeRow {
@@ -219,17 +220,16 @@ export default function TaskTypesPage() {
                       <label className="mb-1 block text-[11px] font-medium text-slate-600">
                         Field Type
                       </label>
-                      <select
+                      <Select
                         value={field.type}
                         onChange={(e) => updateField(idx, { type: e.target.value as TaskFieldType })}
-                        className="h-9 w-full rounded-xl border border-neutral-200/80 bg-white/80 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
                       >
                         {FIELD_TYPES.map((t) => (
                           <option key={t.value} value={t.value}>
                             {t.label}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </div>
                     <div className="flex items-end justify-between gap-2">
                       <label className="flex items-center gap-1.5 text-xs text-slate-700 pb-2 cursor-pointer">
@@ -295,7 +295,19 @@ export default function TaskTypesPage() {
       </Card>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {isLoading && <p className="text-sm text-slate-500">Loading task types...</p>}
+        {isLoading &&
+          [0, 1].map((i) => (
+            <Card key={i}>
+              <CardHeader className="animate-pulse space-y-2">
+                <div className="h-5 w-40 rounded-md bg-neutral-950/[0.08]" />
+                <div className="h-3.5 w-56 rounded-md bg-neutral-950/[0.05]" />
+              </CardHeader>
+              <CardContent className="animate-pulse space-y-2">
+                <div className="h-8 w-full rounded-lg bg-neutral-950/[0.04]" />
+                <div className="h-8 w-full rounded-lg bg-neutral-950/[0.04]" />
+              </CardContent>
+            </Card>
+          ))}
         {(taskTypesRes?.data ?? []).map((tt) => (
           <Card key={tt.id}>
             <CardHeader className="flex flex-row items-start justify-between gap-3">

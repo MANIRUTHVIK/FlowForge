@@ -43,6 +43,12 @@ export function clearAuthSession() {
   localStorage.removeItem(USER_KEY);
 }
 
+function notifyApiStatus(detail: { ok: boolean; kind?: 'network' | 'server'; message?: string }) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('flowforge:api-status', { detail }));
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -63,10 +69,12 @@ export async function apiRequest<T>(
       headers,
     });
   } catch {
+    const message = 'Unable to connect to the server. Please check your connection and try again.';
+    notifyApiStatus({ ok: false, kind: 'network', message });
     return {
       success: false,
       error: 'NetworkError',
-      message: 'Unable to connect to the server. Please check your connection and try again.',
+      message,
     };
   }
 
@@ -75,6 +83,16 @@ export async function apiRequest<T>(
     error: `HTTP ${res.status}`,
     message: 'Received an unexpected response from the server.',
   }))) as ApiResponse<T>;
+
+  if (res.status >= 500) {
+    notifyApiStatus({
+      ok: false,
+      kind: 'server',
+      message: json.message ?? `Server error (${res.status}). Please try again shortly.`,
+    });
+  } else if (res.ok) {
+    notifyApiStatus({ ok: true });
+  }
 
   if (!res.ok && json.success !== false) {
     return {

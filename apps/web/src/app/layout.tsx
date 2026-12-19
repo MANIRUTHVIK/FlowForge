@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { MobileDesktopGate } from '@/components/shared/mobile-desktop-gate';
 import { Providers } from '@/components/shared/providers';
 
 export const metadata: Metadata = {
@@ -11,7 +12,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <Providers>{children}</Providers>
+        <Providers>
+          <MobileDesktopGate>{children}</MobileDesktopGate>
+        </Providers>
       </body>
     </html>
   );
