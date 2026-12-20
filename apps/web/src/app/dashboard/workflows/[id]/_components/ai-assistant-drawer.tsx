@@ -100,10 +100,17 @@ export function AiAssistantDrawer({
         }>(`/api/v1/ai/conversations/${match.id}`);
         if (!active || !detailRes.success || !detailRes.data) return;
 
-        const currentCanvas = toWorkflowGraph();
+        const preview = useWorkflowEditorStore.getState().aiPreview;
+        const currentCanvas = preview ? preview.baseline : toWorkflowGraph();
         const draftGraph = detailRes.data.conversation.draftGraphJson;
+        const isCurrentlyPreviewing =
+          Boolean(draftGraph) &&
+          Boolean(preview) &&
+          isSameGraphStructure(draftGraph!, preview!.proposed);
         const alreadyApplied =
-          Boolean(draftGraph) && isSameGraphStructure(draftGraph!, currentCanvas);
+          !isCurrentlyPreviewing &&
+          Boolean(draftGraph) &&
+          isSameGraphStructure(draftGraph!, currentCanvas);
 
         setConversationId(detailRes.data.conversation.id);
         if (detailRes.data.messages.length > 0) {
@@ -319,6 +326,8 @@ export function AiAssistantDrawer({
               </ul>
             )}
             {m.graph && (() => {
+              const isActivePreview =
+                Boolean(aiPreview) && isSameGraphStructure(aiPreview!.proposed, m.graph);
               const baseline = m.baselineGraph ?? (aiPreview?.baseline ?? toWorkflowGraph());
               const diff = computeGraphDiff(baseline, m.graph);
               const totalChanges = diff.totalChanges;
@@ -327,7 +336,23 @@ export function AiAssistantDrawer({
                 <div className="mt-3 space-y-2">
                   <WorkflowDiffCard diff={diff} />
                   <div className="rounded-xl border border-neutral-950/[0.06] bg-white/85 px-3 py-2">
-                    {m.decision === 'accepted' ? (
+                    {isActivePreview ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-medium text-neutral-500">
+                          Previewing on canvas
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Button size="sm" onClick={() => handleAcceptDraft(idx, m.graph!)}>
+                            <Check className="h-3.5 w-3.5" />
+                            Accept
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => handleRejectDraft(idx)}>
+                            <X className="h-3.5 w-3.5" />
+                            Reject
+                          </Button>
+                        </div>
+                      </div>
+                    ) : m.decision === 'accepted' ? (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-emerald-700">
                           {snapshotBeforeAi ? 'Applied to canvas (unsaved)' : 'Applied on canvas'}

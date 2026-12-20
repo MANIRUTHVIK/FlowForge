@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, MousePointerClick, Trash2 } from 'lucide-react';
+import { MousePointerClick, Trash2 } from 'lucide-react';
 import type {
   ConditionConfig,
   ConditionOperator,
@@ -9,6 +9,7 @@ import type {
 } from '@flowforge/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { summarizeNodeConfig } from '@/lib/workflow-diff';
 import { useWorkflowEditorStore } from '@/store/workflow-editor-store';
 
@@ -102,21 +103,18 @@ export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
           <div className="space-y-3">
             <div>
               <label className="mb-1 block font-medium text-neutral-700">Combinator</label>
-              <div className="relative">
-                <select
-                  className="h-9 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                  value={c.combinator}
-                  onChange={(e) =>
-                    updateNodeData(node.id, {
-                      config: { ...c, combinator: e.target.value as 'AND' | 'OR' },
-                    })
-                  }
-                >
-                  <option value="AND">AND (All rules match)</option>
-                  <option value="OR">OR (Any rule matches)</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              </div>
+              <Select
+                className="text-xs"
+                value={c.combinator}
+                onChange={(e) =>
+                  updateNodeData(node.id, {
+                    config: { ...c, combinator: e.target.value as 'AND' | 'OR' },
+                  })
+                }
+              >
+                <option value="AND">AND (All rules match)</option>
+                <option value="OR">OR (Any rule matches)</option>
+              </Select>
             </div>
 
             {c.rules.map((r, idx) => (
@@ -130,24 +128,21 @@ export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
                     updateNodeData(node.id, { config: { ...c, rules } });
                   }}
                 />
-                <div className="relative">
-                  <select
-                    className="h-8 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                    value={r.operator}
-                    onChange={(e) => {
-                      const rules = [...c.rules];
-                      rules[idx] = { ...r, operator: e.target.value as ConditionOperator };
-                      updateNodeData(node.id, { config: { ...c, rules } });
-                    }}
-                  >
-                    {OPERATORS.map((op) => (
-                      <option key={op} value={op}>
-                        {op}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-                </div>
+                <Select
+                  className="h-8 text-xs"
+                  value={r.operator}
+                  onChange={(e) => {
+                    const rules = [...c.rules];
+                    rules[idx] = { ...r, operator: e.target.value as ConditionOperator };
+                    updateNodeData(node.id, { config: { ...c, rules } });
+                  }}
+                >
+                  {OPERATORS.map((op) => (
+                    <option key={op} value={op}>
+                      {op}
+                    </option>
+                  ))}
+                </Select>
                 {r.operator !== 'is_empty' && (
                   <Input
                     placeholder="Right value"
@@ -186,24 +181,21 @@ export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
           <div className="space-y-3">
             <div>
               <label className="mb-1 block font-medium text-neutral-700">HTTP Method</label>
-              <div className="relative">
-                <select
-                  className="h-9 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                  value={w.method}
-                  onChange={(e) =>
-                    updateNodeData(node.id, {
-                      config: { ...w, method: e.target.value as OutboundWebhookConfig['method'] },
-                    })
-                  }
-                >
-                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              </div>
+              <Select
+                className="text-xs"
+                value={w.method}
+                onChange={(e) =>
+                  updateNodeData(node.id, {
+                    config: { ...w, method: e.target.value as OutboundWebhookConfig['method'] },
+                  })
+                }
+              >
+                {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </Select>
             </div>
             <div>
               <label className="mb-1 block font-medium text-neutral-700">URL</label>
@@ -264,21 +256,18 @@ export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
             </div>
             <div>
               <label className="mb-1 block font-medium text-neutral-700">On Failure</label>
-              <div className="relative">
-                <select
-                  className="h-9 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                  value={w.onFailure}
-                  onChange={(e) =>
-                    updateNodeData(node.id, {
-                      config: { ...w, onFailure: e.target.value as 'halt' | 'route_failure' },
-                    })
-                  }
-                >
-                  <option value="halt">Halt Run with Error</option>
-                  <option value="route_failure">Route to Failure Branch</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              </div>
+              <Select
+                className="text-xs"
+                value={w.onFailure}
+                onChange={(e) =>
+                  updateNodeData(node.id, {
+                    config: { ...w, onFailure: e.target.value as 'halt' | 'route_failure' },
+                  })
+                }
+              >
+                <option value="halt">Halt Run with Error</option>
+                <option value="route_failure">Route to Failure Branch</option>
+              </Select>
             </div>
           </div>
         );
@@ -299,61 +288,52 @@ export function NodeInspector({ taskTypes, users }: NodeInspectorProps) {
             </div>
             <div>
               <label className="mb-1 block font-medium text-neutral-700">Task Type</label>
-              <div className="relative">
-                <select
-                  className="h-9 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                  value={t.taskTypeId}
-                  onChange={(e) =>
-                    updateNodeData(node.id, { config: { ...t, taskTypeId: e.target.value } })
-                  }
-                >
-                  {taskTypes.map((tt) => (
-                    <option key={tt.id} value={tt.id}>
-                      {tt.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              </div>
+              <Select
+                className="text-xs"
+                value={t.taskTypeId}
+                onChange={(e) =>
+                  updateNodeData(node.id, { config: { ...t, taskTypeId: e.target.value } })
+                }
+              >
+                {taskTypes.map((tt) => (
+                  <option key={tt.id} value={tt.id}>
+                    {tt.name}
+                  </option>
+                ))}
+              </Select>
             </div>
             <div>
               <label className="mb-1 block font-medium text-neutral-700">Assignee Mode</label>
-              <div className="relative">
-                <select
-                  className="h-9 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                  value={t.assigneeMode}
-                  onChange={(e) =>
-                    updateNodeData(node.id, {
-                      config: { ...t, assigneeMode: e.target.value as 'static' | 'dynamic' },
-                    })
-                  }
-                >
-                  <option value="static">Static Tenant User</option>
-                  <option value="dynamic">Dynamic Template Variable</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              </div>
+              <Select
+                className="text-xs"
+                value={t.assigneeMode}
+                onChange={(e) =>
+                  updateNodeData(node.id, {
+                    config: { ...t, assigneeMode: e.target.value as 'static' | 'dynamic' },
+                  })
+                }
+              >
+                <option value="static">Static Tenant User</option>
+                <option value="dynamic">Dynamic Template Variable</option>
+              </Select>
             </div>
             {t.assigneeMode === 'static' ? (
               <div>
                 <label className="mb-1 block font-medium text-neutral-700">Assignee</label>
-                <div className="relative">
-                  <select
-                    className="h-9 w-full appearance-none rounded-xl border border-neutral-200/80 bg-white/80 pl-3 pr-8 text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"
-                    value={t.assigneeUserId ?? ''}
-                    onChange={(e) =>
-                      updateNodeData(node.id, { config: { ...t, assigneeUserId: e.target.value } })
-                    }
-                  >
-                    <option value="">Select user...</option>
-                    {users.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.email})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-                </div>
+                <Select
+                  className="text-xs"
+                  value={t.assigneeUserId ?? ''}
+                  onChange={(e) =>
+                    updateNodeData(node.id, { config: { ...t, assigneeUserId: e.target.value } })
+                  }
+                >
+                  <option value="">Select user...</option>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.email})
+                    </option>
+                  ))}
+                </Select>
               </div>
             ) : (
               <div>
