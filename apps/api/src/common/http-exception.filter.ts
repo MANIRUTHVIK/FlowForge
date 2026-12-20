@@ -42,6 +42,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return;
     }
 
+    // Handle malformed PostgreSQL UUID / syntax errors cleanly (e.g. /tasks/12)
+    const pgCode =
+      typeof exception === 'object' && exception !== null
+        ? ((exception as { code?: unknown }).code ??
+          (exception as { cause?: { code?: unknown } }).cause?.code)
+        : undefined;
+    if (pgCode === '22P02') {
+      response.status(HttpStatus.BAD_REQUEST).json({
+        success: false,
+        error: 'BadRequest',
+        message: 'Invalid ID format.',
+      });
+      return;
+    }
+
     logger.error({ err: exception }, 'Unhandled API exception');
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       success: false,

@@ -49,8 +49,12 @@ export class TasksController {
     @CurrentUser() user: AuthPrincipal,
     @Query('workflowId') workflowId?: string,
     @Query('status') status?: string,
+    @Query('scope') scope?: string,
   ) {
     const conditions: SQL[] = [];
+    if (user.role !== 'TENANT_ADMIN' || scope === 'mine') {
+      conditions.push(eq(tasks.assigneeUserId, user.userId));
+    }
     if (workflowId) conditions.push(eq(workflowRuns.workflowId, workflowId));
     if (status) conditions.push(eq(tasks.status, status as never));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -64,6 +68,7 @@ export class TasksController {
           nodeId: tasks.nodeId,
           taskTypeId: tasks.taskTypeId,
           assigneeUserId: tasks.assigneeUserId,
+          assigneeName: users.name,
           title: tasks.title,
           description: tasks.description,
           status: tasks.status,
@@ -77,6 +82,7 @@ export class TasksController {
         .from(tasks)
         .innerJoin(workflowRuns, eq(workflowRuns.id, tasks.workflowRunId))
         .innerJoin(workflows, eq(workflows.id, workflowRuns.workflowId))
+        .leftJoin(users, eq(users.id, tasks.assigneeUserId))
         .where(whereClause)
         .orderBy(desc(tasks.createdAt))
         .limit(100),
