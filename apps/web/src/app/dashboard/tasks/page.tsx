@@ -41,6 +41,26 @@ export default function TasksPage() {
     queryFn: () => apiRequest<WorkflowOption[]>('/api/v1/workflows'),
   });
 
+  const { data: settingsRes } = useQuery({
+    queryKey: ['tenant-settings'],
+    queryFn: () => apiRequest<{ timezone: string }>('/api/v1/tenant/settings'),
+    staleTime: 60_000,
+  });
+
+  const tenantTimezone = settingsRes?.data?.timezone || 'UTC';
+
+  function formatTenantTimestamp(iso: string): string {
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+        timeZone: tenantTimezone,
+      }).format(new Date(iso));
+    } catch {
+      return new Date(iso).toLocaleString();
+    }
+  }
+
   const params = new URLSearchParams();
   if (isAdmin) params.set('scope', scope);
   if (selectedWorkflowId) params.set('workflowId', selectedWorkflowId);
@@ -173,6 +193,9 @@ export default function TasksPage() {
                 {task.description && (
                   <p className="mt-1 text-xs text-neutral-500">{task.description}</p>
                 )}
+                <p className="mt-1 font-mono text-[11px] text-neutral-400">
+                  Created {formatTenantTimestamp(task.createdAt)} · {tenantTimezone}
+                </p>
               </div>
               <Link href={`/dashboard/tasks/${task.id}`} className="shrink-0">
                 <Button size="sm" variant="outline">

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Eye, EyeOff, KeyRound } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, KeyRound, Lock } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -10,7 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
 import { Select } from '@/components/ui/select';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, getStoredUser } from '@/lib/api-client';
 import { formatRole } from '@/lib/utils';
 
 const POPULAR_TIMEZONES = [
@@ -28,6 +28,7 @@ const POPULAR_TIMEZONES = [
 
 export default function TenantSettingsPage() {
   const queryClient = useQueryClient();
+  const isAdmin = getStoredUser()?.role === 'TENANT_ADMIN';
   const [timezone, setTimezone] = useState('UTC');
   const [rateLimit, setRateLimit] = useState('60');
   const [showTenantSecret, setShowTenantSecret] = useState(false);
@@ -110,17 +111,25 @@ export default function TenantSettingsPage() {
         <p className="text-sm text-neutral-500">Manage tenant configuration, members, and compliance logs</p>
       </div>
 
+      {!isAdmin && (
+        <div className="flex items-center gap-2 rounded-xl border border-neutral-950/[0.06] bg-white/80 px-3.5 py-2.5 text-xs text-neutral-600 backdrop-blur-xl ring-1 ring-neutral-950/[0.04]">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+          <span>Read-only view — only a Tenant Admin can update settings, rotate secrets, or manage members.</span>
+        </div>
+      )}
+
       <Card>
         <CardHeader>
           <h2 className="text-sm font-semibold text-neutral-950">Tenant Settings</h2>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:items-end">
+          <div className={`grid grid-cols-1 gap-4 md:items-end ${isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
             <div>
               <label className="mb-1 block text-xs font-medium text-neutral-700">
                 Timezone
               </label>
               <Select
+                disabled={!isAdmin}
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
               >
@@ -138,19 +147,22 @@ export default function TenantSettingsPage() {
               <Input
                 type="number"
                 min={1}
+                disabled={!isAdmin}
                 placeholder="60"
                 value={rateLimit}
                 onChange={(e) => setRateLimit(e.target.value)}
               />
             </div>
-            <div className="flex gap-2">
-              <Button onClick={() => setConfirmAction({ type: 'save_settings' })}>
-                Save Settings
-              </Button>
-              <Button variant="outline" onClick={() => setConfirmAction({ type: 'rotate_secret' })}>
-                Rotate Secret
-              </Button>
-            </div>
+            {isAdmin && (
+              <div className="flex gap-2">
+                <Button onClick={() => setConfirmAction({ type: 'save_settings' })}>
+                  Save Settings
+                </Button>
+                <Button variant="outline" onClick={() => setConfirmAction({ type: 'rotate_secret' })}>
+                  Rotate Secret
+                </Button>
+              </div>
+            )}
           </div>
           {settingsRes?.data?.webhookSigningSecret && (
             <div className="rounded-2xl border border-neutral-950/[0.06] bg-neutral-950/[0.025] p-4 space-y-3">
@@ -209,34 +221,36 @@ export default function TenantSettingsPage() {
           <h2 className="text-sm font-semibold text-neutral-950">Tenant Users</h2>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              createUserMutation.mutate();
-            }}
-            className="grid grid-cols-1 gap-3 md:grid-cols-4"
-          >
-            <Input
-              placeholder="Name"
-              value={newUserName}
-              onChange={(e) => setNewUserName(e.target.value)}
-              required
-            />
-            <Input
-              type="email"
-              placeholder="Email"
-              value={newUserEmail}
-              onChange={(e) => setNewUserEmail(e.target.value)}
-              required
-            />
-            <PasswordInput
-              placeholder="Password"
-              value={newUserPassword}
-              onChange={(e) => setNewUserPassword(e.target.value)}
-              required
-            />
-            <Button type="submit">Add Member</Button>
-          </form>
+          {isAdmin && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                createUserMutation.mutate();
+              }}
+              className="grid grid-cols-1 gap-3 md:grid-cols-4"
+            >
+              <Input
+                placeholder="Name"
+                value={newUserName}
+                onChange={(e) => setNewUserName(e.target.value)}
+                required
+              />
+              <Input
+                type="email"
+                placeholder="Email"
+                value={newUserEmail}
+                onChange={(e) => setNewUserEmail(e.target.value)}
+                required
+              />
+              <PasswordInput
+                placeholder="Password"
+                value={newUserPassword}
+                onChange={(e) => setNewUserPassword(e.target.value)}
+                required
+              />
+              <Button type="submit">Add Member</Button>
+            </form>
+          )}
 
           <div className="divide-y divide-neutral-950/[0.06]">
             {(usersRes?.data ?? []).map((u) => (
@@ -247,7 +261,7 @@ export default function TenantSettingsPage() {
                   <Badge variant="outline">{formatRole(u.role)}</Badge>{' '}
                   {!u.isActive && <Badge variant="danger">Deactivated</Badge>}
                 </div>
-                {u.isActive && u.role !== 'TENANT_ADMIN' && (
+                {isAdmin && u.isActive && u.role !== 'TENANT_ADMIN' && (
                   <Button
                     size="sm"
                     variant="outline"

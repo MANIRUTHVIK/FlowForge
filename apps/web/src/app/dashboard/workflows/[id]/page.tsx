@@ -222,6 +222,97 @@ export default function WorkflowBuilderPage() {
       .join('');
   }
 
+  function generateTestPayload(mode: 'pass' | 'fail') {
+    const result: Record<string, unknown> = {};
+    const setNested = (path: string, val: unknown) => {
+      const parts = path.split('.');
+      let cur: Record<string, unknown> = result;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const key = parts[i];
+        if (!cur[key] || typeof cur[key] !== 'object') cur[key] = {};
+        cur = cur[key] as Record<string, unknown>;
+      }
+      cur[parts[parts.length - 1]] = val;
+    };
+
+    const condNodes = nodes.filter((n) => n.data.nodeType === 'condition');
+    let ruleIndex = 0;
+
+    for (const cn of condNodes) {
+      const cfg = cn.data.config as {
+        rules?: Array<{ left?: string; operator?: string; right?: unknown }>;
+      };
+      for (const r of cfg.rules ?? []) {
+        const match =
+          typeof r.left === 'string'
+            ? r.left.match(/\{\{\s*trigger\.payload\.([a-zA-Z0-9_.]+)\s*\}\}/)
+            : null;
+        if (!match) continue;
+        const fieldPath = match[1];
+        const op = r.operator ?? '==';
+        const right = r.right;
+        const shouldFail = mode === 'fail' && ruleIndex === 0;
+        ruleIndex += 1;
+
+        let value: unknown;
+        if (op === '>') {
+          const n = Number(right) || 0;
+          value = shouldFail ? n - 1 : n + 1;
+        } else if (op === '>=') {
+          const n = Number(right) || 0;
+          value = shouldFail ? n - 1 : n;
+        } else if (op === '<') {
+          const n = Number(right) || 0;
+          value = shouldFail ? n + 1 : n - 1;
+        } else if (op === '<=') {
+          const n = Number(right) || 0;
+          value = shouldFail ? n + 1 : n;
+        } else if (op === 'contains') {
+          const s = String(right ?? 'value');
+          value = shouldFail
+            ? 'invalid_value'
+            : s === '@'
+              ? 'demo@acme.test'
+              : `sample_${s}`;
+        } else if (op === 'starts_with') {
+          const s = String(right ?? 'pre');
+          value = shouldFail ? `other_${s}` : `${s}_sample`;
+        } else if (op === 'is_empty') {
+          value = shouldFail ? 'non_empty' : '';
+        } else if (op === '!=') {
+          value = shouldFail
+            ? right ?? ''
+            : typeof right === 'number'
+              ? right + 1
+              : fieldPath.toLowerCase().includes('email')
+                ? 'demo@acme.test'
+                : 'Ruthvik';
+        } else {
+          value = shouldFail
+            ? typeof right === 'number'
+              ? right + 1
+              : 'mismatch'
+            : right ?? 'sample';
+        }
+
+        setNested(fieldPath, value);
+      }
+    }
+
+    if (Object.keys(result).length === 0) {
+      showToast('error', 'No {{trigger.payload.*}} rules found in condition nodes.');
+      return;
+    }
+
+    setTestPayload(JSON.stringify(result, null, 2));
+    showToast(
+      'success',
+      mode === 'pass'
+        ? 'Generated passing (TRUE) test payload from conditions.'
+        : 'Generated failing (FALSE) test payload from conditions.',
+    );
+  }
+
   async function handleTestTrigger() {
     const wfData = wfRes?.data?.workflow;
     if (!wfData?.webhookToken) return;
@@ -712,9 +803,29 @@ export default function WorkflowBuilderPage() {
                       </div>
 
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-neutral-600">
-                          Test Payload (JSON)
-                        </label>
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-medium text-neutral-600">
+                            Test Payload (JSON)
+                          </label>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => generateTestPayload('pass')}
+                              title="Generate payload that satisfies condition rules (TRUE)"
+                              className="rounded-lg border border-neutral-200/80 bg-white/80 px-2 py-0.5 text-[10px] font-medium text-neutral-700 hover:bg-neutral-950 hover:text-white hover:border-neutral-950 cursor-pointer transition-colors"
+                            >
+                              Auto: Pass
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => generateTestPayload('fail')}
+                              title="Generate payload that fails condition rules (FALSE)"
+                              className="rounded-lg border border-neutral-200/80 bg-white/80 px-2 py-0.5 text-[10px] font-medium text-neutral-700 hover:bg-neutral-950 hover:text-white hover:border-neutral-950 cursor-pointer transition-colors"
+                            >
+                              Auto: Fail
+                            </button>
+                          </div>
+                        </div>
                         <textarea
                           rows={8}
                           className="min-h-[160px] w-full resize-y rounded-xl border border-neutral-200/80 bg-white/80 p-3 font-mono text-xs leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950/10"

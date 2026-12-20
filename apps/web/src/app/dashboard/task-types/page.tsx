@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Lock, Plus, Trash2 } from 'lucide-react';
 import type { TaskFieldDefinition, TaskFieldType } from '@flowforge/contracts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, getStoredUser } from '@/lib/api-client';
 
 interface TaskTypeRow {
   id: string;
@@ -52,6 +52,7 @@ function emptyField(): DraftField {
 
 export default function TaskTypesPage() {
   const queryClient = useQueryClient();
+  const isAdmin = getStoredUser()?.role === 'TENANT_ADMIN';
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [fields, setFields] = useState<DraftField[]>([emptyField()]);
@@ -131,12 +132,20 @@ export default function TaskTypesPage() {
   return (
     <div className="p-8 space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Task Types</h1>
-        <p className="text-sm text-slate-500">
+        <h1 className="text-2xl font-bold tracking-tight text-neutral-950">Task Types</h1>
+        <p className="text-sm text-neutral-500">
           Define reusable human task form schemas for Task Nodes in your workflows
         </p>
       </div>
 
+      {!isAdmin && (
+        <div className="flex items-center gap-2 rounded-xl border border-neutral-950/[0.06] bg-white/80 px-3.5 py-2.5 text-xs text-neutral-600 backdrop-blur-xl ring-1 ring-neutral-950/[0.04]">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+          <span>Read-only view — only a Tenant Admin can create or delete Task Types.</span>
+        </div>
+      )}
+
+      {isAdmin && (
       <Card>
         <CardHeader>
           <h2 className="text-sm font-semibold text-slate-900">Create Task Type</h2>
@@ -293,6 +302,7 @@ export default function TaskTypesPage() {
           </form>
         </CardContent>
       </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {isLoading &&
@@ -317,13 +327,15 @@ export default function TaskTypesPage() {
                   <p className="text-xs text-slate-500 mt-0.5">{tt.description}</p>
                 )}
               </div>
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => setDeleteTarget(tt)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+              {isAdmin && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => setDeleteTarget(tt)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </CardHeader>
             <CardContent className="space-y-1.5">
               {(tt.fieldsJson ?? []).map((f) => (
