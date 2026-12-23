@@ -80,7 +80,14 @@ export class AiController {
     const tenantId = user.tenantId!;
     return this.db.withTenant(tenantId, async (tx) => {
       let convId = body.conversationId;
-      if (!convId) {
+      if (convId) {
+        const [existing] = await tx
+          .select({ id: aiConversations.id })
+          .from(aiConversations)
+          .where(eq(aiConversations.id, convId))
+          .limit(1);
+        if (!existing) throw new NotFoundException('Conversation not found');
+      } else {
         const [created] = await tx
           .insert(aiConversations)
           .values({

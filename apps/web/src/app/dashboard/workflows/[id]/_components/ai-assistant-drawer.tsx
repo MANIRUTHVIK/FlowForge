@@ -10,6 +10,7 @@ import { useWorkflowEditorStore } from '@/store/workflow-editor-store';
 import { WorkflowDiffCard } from './workflow-diff-card';
 
 interface ChatMessage {
+  id?: string;
   role: 'user' | 'assistant';
   content: string;
   questions?: string[];
@@ -271,74 +272,79 @@ export function AiAssistantDrawer({
       const decoder = new TextDecoder();
       let buffer = '';
 
+      const processEvent = (rawEvent: string) => {
+        const line = rawEvent.trim();
+        if (!line.startsWith('data:')) return;
+        const payload = JSON.parse(line.slice(5).trim()) as
+          | { type: 'status'; text: string }
+          | { type: 'chunk'; delta: string }
+          | {
+              type: 'done';
+              data: {
+                conversationId: string;
+                status: 'clarifying' | 'ready';
+                reply: string;
+                questions?: string[];
+                graph?: WorkflowGraph;
+              };
+            }
+          | { type: 'error'; message: string };
+
+        if (payload.type === 'status') {
+          setStreamStatus(payload.text);
+        } else if (payload.type === 'chunk') {
+          setIsStreaming(true);
+        } else if (payload.type === 'done') {
+          setConversationId(payload.data.conversationId);
+          const baselineGraph = aiPreview ? aiPreview.baseline : toWorkflowGraph();
+          const proposedGraph = payload.data.graph;
+          const messageId = crypto.randomUUID();
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: messageId,
+              role: 'assistant',
+              content: payload.data.reply,
+              questions: payload.data.questions,
+              graph: proposedGraph,
+              ...(proposedGraph ? { baselineGraph } : {}),
+            },
+          ]);
+          if (proposedGraph && computeGraphDiff(baselineGraph, proposedGraph).totalChanges > 0) {
+            startAiPreview(proposedGraph, {
+              onAccept: () => {
+                setMessages((prev) =>
+                  prev.map((msg) =>
+                    msg.id === messageId ? { ...msg, decision: 'accepted' } : msg,
+                  ),
+                );
+              },
+              onReject: () => {
+                setMessages((prev) =>
+                  prev.map((msg) =>
+                    msg.id === messageId ? { ...msg, decision: 'rejected' } : msg,
+                  ),
+                );
+              },
+            });
+          }
+        } else if (payload.type === 'error') {
+          throw new Error(payload.message);
+        }
+      };
+
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) processEvent(buffer);
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
         const events = buffer.split('\n\n');
         buffer = events.pop() ?? '';
-
         for (const rawEvent of events) {
-          const line = rawEvent.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = JSON.parse(line.slice(5).trim()) as
-            | { type: 'status'; text: string }
-            | { type: 'chunk'; delta: string }
-            | {
-                type: 'done';
-                data: {
-                  conversationId: string;
-                  status: 'clarifying' | 'ready';
-                  reply: string;
-                  questions?: string[];
-                  graph?: WorkflowGraph;
-                };
-              }
-            | { type: 'error'; message: string };
-
-          if (payload.type === 'status') {
-            setStreamStatus(payload.text);
-          } else if (payload.type === 'chunk') {
-            setIsStreaming(true);
-          } else if (payload.type === 'done') {
-            setConversationId(payload.data.conversationId);
-            const baselineGraph = aiPreview ? aiPreview.baseline : toWorkflowGraph();
-            const proposedGraph = payload.data.graph;
-            let insertedIdx = -1;
-            setMessages((prev) => {
-              insertedIdx = prev.length;
-              return [
-                ...prev,
-                {
-                  role: 'assistant',
-                  content: payload.data.reply,
-                  questions: payload.data.questions,
-                  graph: proposedGraph,
-                  ...(proposedGraph ? { baselineGraph } : {}),
-                },
-              ];
-            });
-            if (proposedGraph && computeGraphDiff(baselineGraph, proposedGraph).totalChanges > 0) {
-              startAiPreview(proposedGraph, {
-                onAccept: () => {
-                  setMessages((prev) =>
-                    prev.map((msg, i) =>
-                      i === insertedIdx ? { ...msg, decision: 'accepted' } : msg,
-                    ),
-                  );
-                },
-                onReject: () => {
-                  setMessages((prev) =>
-                    prev.map((msg, i) =>
-                      i === insertedIdx ? { ...msg, decision: 'rejected' } : msg,
-                    ),
-                  );
-                },
-              });
-            }
-          } else if (payload.type === 'error') {
-            throw new Error(payload.message);
-          }
+          processEvent(rawEvent);
         }
       }
     } catch (err) {

@@ -32,8 +32,11 @@ export interface AiChatMessageInput {
 const AiResponseEnvelopeSchema = z.object({
   status: z.enum(['clarifying', 'ready']),
   reply: z.string().min(1),
-  questions: z.array(z.string()).optional(),
-  graph: WorkflowGraphSchema.optional(),
+  questions: z
+    .array(z.string())
+    .nullish()
+    .transform((v) => v ?? undefined),
+  graph: WorkflowGraphSchema.nullish().transform((v) => v ?? undefined),
 });
 
 export type AiWorkflowAssistantResult = z.infer<typeof AiResponseEnvelopeSchema> & {
@@ -46,7 +49,8 @@ Your job is to help a tenant user design or modify an automated workflow graph i
 
 CRITICAL RULES:
 1. NEVER guess missing details. If the user's request is ambiguous (missing condition field/operator/value, missing outbound webhook URL/method, missing task type, or missing task assignee), set status="clarifying" and ask concise clarifying questions in "questions" and "reply".
-2. ONLY use the requesting tenant's task types and users listed below. NEVER invent UUIDs.
+2. If the user is asking a question about the current workflow or general help (not requesting a change), set status="clarifying", omit "questions" and "graph", and answer clearly in "reply".
+3. ONLY use the requesting tenant's task types and users listed below. NEVER invent UUIDs.
 3. Every workflow MUST have:
    - Exactly ONE "trigger" node (type: "trigger")
    - Action/logic nodes of types: "condition", "outbound_webhook", "task"
@@ -149,9 +153,15 @@ export class WorkflowAiService {
     rawText: string,
     tenantContext: TenantAiContext,
   ): AiWorkflowAssistantResult {
+    const cleaned = rawText
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
     let parsedJson: unknown;
     try {
-      parsedJson = JSON.parse(rawText);
+      parsedJson = JSON.parse(cleaned);
     } catch {
       return {
         status: 'clarifying',
